@@ -1,7 +1,8 @@
 # Dos NEGOCIOS que se hablan (0.8): un comprador y su proveedor, cada uno en su máquina.
 # Este es el comprador; el otro es 14_proveedor.mate. No están en la misma carpeta ni en
 # la misma PC: comparten una carpeta (de OneDrive, de Google Drive, de red o un pendrive)
-# y una clave que acordaron entre los dos. Cada mensaje viaja FIRMADO con esa clave.
+# y una clave que acordaron entre los dos. Cada mensaje viaja FIRMADO con esa clave y, si
+# la clave es de las cifradas (0.9), además CIFRADO: en la carpeta no se puede leer.
 #
 # La manera fácil de probarlo, todo en una sola PC:
 #
@@ -25,10 +26,12 @@
 
 usar "14_trato.mate"
 
-# Proveedor es cómo llamo YO al otro negocio (él me puede llamar como quiera). Después de
-# 'acepta' van los únicos mensajes que le recibo: cualquier otro se rechaza solo.
-# La clave NO va acá: se carga con la orden 'socio' y queda en un archivo aparte.
-usar socio Proveedor acepta Cotizacion, Confirmado
+# Proveedor es cómo llamo YO al otro negocio (él me puede llamar como quiera). 'como
+# proveedor' dice qué papel del trato hace él (yo hago el otro: comprador): con eso Mate
+# vigila los pasos del trato, al mandar y al recibir. Después de 'acepta' van los únicos
+# mensajes que le recibo (los que el proveedor manda en el trato): cualquier otro se
+# rechaza solo. La clave NO va acá: se carga con la orden 'socio' y queda en un archivo aparte.
+usar socio Proveedor como proveedor acepta Cotizacion, Confirmado
 
 # Los mensajes de entrecasa (no cruzan al otro negocio).
 mensaje Pedir { pedido: texto, producto: texto, cantidad: numero }

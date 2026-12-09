@@ -1,7 +1,10 @@
 # El trato entre dos NEGOCIOS: los mensajes que cruzan entre 14_comprador.mate (el que
-# compra) y 14_proveedor.mate (el que vende). Cada negocio tiene su copia de este archivo
-# y la trae con 'usar': los dos tienen que decir lo mismo. Si un día cambia un campo, se
-# cambia en las dos copias.
+# compra) y 14_proveedor.mate (el que vende), y los PASOS: quién manda qué, después de
+# qué, y dónde termina. Es el idioma propio de este par de negocios. Cada negocio tiene su
+# copia de este archivo y la trae con 'usar': tiene que ser el MISMO archivo en los dos.
+# Si un día cambia algo, se cambia en las dos copias: Mate compara una "huella" del trato
+# en cada mensaje, y si no coincide lo dice ("tu socio tiene el trato distinto"). La
+# huella se ve con 'verificar' y con 'buzon', para compararla por teléfono.
 #
 # 'pedido' es el número propio de cada pedido: es lo que une el pedido con su cotización
 # y con su confirmación, y lo que deja ver si algo llegó repetido.
@@ -21,3 +24,21 @@ mensaje Confirmacion { pedido: texto, total: numero desde 0 }
 
 # El proveedor avisa que lo anotó. Recién acá se movió stock.
 mensaje Confirmado { pedido: texto }
+
+# Los pasos entre los dos negocios (0.9). Cada pedido arranca en "nuevo" y va de estado en
+# estado: en cada uno le toca mandar a UNO solo, y Mate rechaza lo que llega fuera de orden.
+# Termina en "confirmado" o en "sin_stock". (Si un mensaje no se atiende, el pedido queda
+# "rechazado": ese nombre lo pone Mate.)
+contrato conversacion {
+    id: "pedido",
+    entre: ["comprador", "proveedor"],
+    inicio: "nuevo",
+    final: ["confirmado", "sin_stock"],
+    pasos: [
+        { estado: "nuevo",       origen: "comprador", mensaje: "Pedido",       sigue: "pedido" },
+        { estado: "pedido",      origen: "proveedor", mensaje: "Cotizacion",   sigue: "cotizado",  campos: { hay: verdadero } },
+        { estado: "pedido",      origen: "proveedor", mensaje: "Cotizacion",   sigue: "sin_stock", campos: { hay: falso } },
+        { estado: "cotizado",    origen: "comprador", mensaje: "Confirmacion", sigue: "confirmando" },
+        { estado: "confirmando", origen: "proveedor", mensaje: "Confirmado",   sigue: "confirmado" }
+    ]
+}

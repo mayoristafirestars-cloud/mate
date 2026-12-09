@@ -5,7 +5,7 @@ Mate es un lenguaje de programación chico, con palabras en castellano. Sirve pa
 escribís las reglas (qué precios puede nombrar, qué no puede prometer, cuánto puede gastar por
 día) y Mate revisa cada respuesta de la IA antes de que salga.
 
-Versión 0.8.1. El intérprete es un solo archivo (`mate.py`), sin dependencias: alcanza con Python 3.
+Versión 0.9. El intérprete es un solo archivo (`mate.py`), sin dependencias: alcanza con Python 3.
 Se escribe con el Bloc de notas y se corre desde PowerShell.
 
 ```
@@ -116,11 +116,11 @@ o la página `docs\index.html`, que explica los pasos.
 | Saber qué hace una palabra | `python mate\mate.py ayuda si` (o `ayuda para`, `ayuda frenos`, `ayuda leer_tabla`...) |
 | Que una IA te escriba un programa en Mate | `python mate\mate.py guia` imprime una página para pegarle antes de pedírselo |
 | Contarle a otra persona qué es Mate | La página `docs\index.html` (está fuera de la carpeta `mate`): un solo archivo que se ve bien en el celular |
-| Saber qué cambió en esta versión | [Qué cambió en la 0.8](#qué-cambió-en-la-08) y, adentro, [La 0.8.1](#la-081-3500-son-tres-mil-quinientos) |
+| Saber qué cambió en esta versión | [Qué cambió en la 0.9](#qué-cambió-en-la-09). Lo anterior: [Qué cambió en la 0.8](#qué-cambió-en-la-08) y, adentro, [La 0.8.1](#la-081-3500-son-tres-mil-quinientos) |
 
 **Para qué no sirve todavía:** no atiende por WhatsApp ni por una página web (la charla es por
 teclado, en PowerShell); es un proyecto nuevo, de una sola persona, sin comunidad; y es lento
-y chico al lado de Python. El detalle está en [Límites de la versión 0.8](#límites-de-la-versión-08).
+y chico al lado de Python. El detalle está en [Límites de la versión 0.9](#límites-de-la-versión-09).
 
 ## El curso
 
@@ -291,7 +291,7 @@ entre dos negocios):
 | `11_mostrador_con_frenos.mate` | un mostrador con frenos: Mate revisa cada respuesta de la IA (precios, palabras prohibidas, largo), le pone tope al gasto del día y propone lecciones (se prueba sin clave) |
 | `12_mostrador_con_reglas.mate` | un mostrador donde la plata y las reglas las resuelve el programa: si piden una cantidad de un producto, Mate hace la cuenta, mira el stock y aplica la regla del envío sin consultar a la IA; la IA queda para el resto, con frenos (se prueba sin clave; se explica en "Qué va en una lección, qué en un freno y qué en el programa") |
 | `13_equipo_del_negocio.mate` | un equipo de tres agentes que se hablan: Ventas atiende (con la lógica de pedidos del 12), Depósito es el único dueño del stock y lo recuerda, y Compras anota lo que hay que reponer; un `contrato conversacion` dice en qué orden se pueden hablar (se prueba sin clave; con `--traza` se ve la conversación) |
-| `14_comprador.mate` y `14_proveedor.mate` | dos **negocios distintos** que se hablan, cada uno en su máquina: pedido, cotización y confirmación viajan firmados por una carpeta compartida, y nada llega a un agente sin tu `si`. Los dos traen `14_trato.mate`, con los mensajes que cruzan. Se ensaya en una sola PC con `nuevo socio` (ver [Dos negocios que se hablan](#dos-negocios-que-se-hablan-los-socios)) |
+| `14_comprador.mate` y `14_proveedor.mate` | dos **negocios distintos** que se hablan, cada uno en su máquina: pedido, cotización y confirmación viajan firmados (y cifrados, si está la biblioteca de cifrado) por una carpeta compartida, y nada llega a un agente sin tu `si`. Los dos traen `14_trato.mate`, con los mensajes que cruzan y el orden en que van. Se ensaya en una sola PC con `nuevo socio` (ver [Dos negocios que se hablan](#dos-negocios-que-se-hablan-los-socios)) |
 
 ```
 python mate\mate.py correr mate\ejemplos\01_hola.mate
@@ -1329,8 +1329,13 @@ y viene. Hacen falta tres cosas:
 3. **Tu si.** Nada de lo que manda otro negocio llega a un agente solo: Mate te lo muestra
    entero y pregunta `¿Lo entrego?`, mensaje por mensaje.
 
-Los mensajes van firmados pero **no cifrados**: quien puede ver la carpeta compartida los
-puede leer (ver [los límites](#límites-de-los-socios), más abajo).
+Desde la 0.9 los mensajes pueden viajar además **cifrados**: depende de la clave. Con una
+clave **cifrada** (la que sale sola si en la PC está la biblioteca de cifrado), quien ve la
+carpeta compartida no los puede leer. Con una clave sin cifrar (todas las de la 0.8) van
+firmados pero **no cifrados**: quien puede ver la carpeta compartida los puede leer. Está
+contado en
+[Agentes que se hablan en su propio idioma, cifrado](#agentes-que-se-hablan-en-su-propio-idioma-cifrado),
+y lo que falta en [los límites](#límites-de-los-socios), más abajo.
 
 #### Ensayarlo en una sola PC: `nuevo socio`
 
@@ -1349,7 +1354,9 @@ adentro, y muestra los pasos para copiar tal cual en PowerShell:
 | `proveedor` | el negocio que vende: `proveedor.mate` y su copia de `trato.mate` |
 | `compartida` | la carpeta que comparten los dos (hace de OneDrive) |
 
-Los dos ya tienen cargada una **clave de ensayo**, al azar, que no se muestra. Son seis
+Los dos ya tienen cargada una **clave de ensayo**, al azar, que no se muestra: **cifrada**
+si en tu PC está la biblioteca de cifrado, y sin cifrar si no (el ensayo anda igual, y lo
+dice). Al final, `buzon comprador.mate` muestra en qué quedó el pedido. Son seis
 corridas: el comprador manda el pedido; el proveedor lo recibe (`si`) y cotiza; al
 comprador le llega la cotización (`si`); el comprador corre de nuevo y el programa le
 pregunta si confirma (`si`); al proveedor le llega la confirmación (`si`) y recién ahí
@@ -1406,6 +1413,10 @@ usar socio Proveedor acepta Cotizacion, Confirmado
 - Después de `acepta` van **los únicos mensajes que le recibís**. Cualquier otro se rechaza
   solo, y a tu socio le vuelve el aviso. Sin `acepta`, solo le mandás.
 - `socio` y `acepta` no son palabras reservadas: solo significan esto después de `usar`.
+- (0.9) Si el trato dice además **el orden** de la conversación, se agrega el papel que
+  hace tu socio: `usar socio Proveedor como proveedor acepta Cotizacion, Confirmado` (así
+  está en el ejemplo 14). Con `como`, el `acepta` se puede omitir: sale del trato. Está en
+  [El trato, con pasos](#el-trato-con-pasos).
 
 `Proveedor` queda como destino de `enviar` (y como `remitente`, así que `responder` anda):
 
@@ -1492,9 +1503,10 @@ lo único de la clave que Mate muestra, y aparece al lado de cada mensaje que ll
 | `socio invitar comprador.mate Proveedor` | genera la clave de ese socio y dice cómo pasársela. No pisa una que ya esté |
 | `socio aceptar proveedor.mate Cliente` | carga la clave que te pasó tu socio (del archivo de invitación, o tipeada sin que se vea) |
 | `socio renovar comprador.mate Proveedor` | cambia la clave por una nueva (pide un `si`). Tu socio la tiene que aceptar de nuevo. Lo que estaba por salir, esperando tu `si` o viajando en la carpeta compartida con la clave vieja deja de valer, con aviso |
+| `socio cifrar comprador.mate Proveedor` | (0.9) cambia una clave sin cifrar por una **cifrada** (pide un `si`, y hace falta la biblioteca de cifrado). Es un `socio renovar` que además cambia el modo: tu socio la tiene que aceptar de nuevo |
 | `socio quitar comprador.mate Proveedor` | saca la clave (pide un `si`): con ese socio no se manda ni se recibe más |
 | `socio carpeta comprador.mate Proveedor --carpeta=F:\Compartida` | (0.8.1) cambia **solo** dónde está la carpeta compartida. La clave queda igual y tu socio no tiene que hacer nada |
-| `buzon comprador.mate` | muestra, sin tocar nada, lo que hay con cada socio: el número de control, la carpeta (y si se ve), lo que está por salir, lo que espera tu `si` y los números que faltan |
+| `buzon comprador.mate` | muestra, sin tocar nada, lo que hay con cada socio: el número de control y si la clave es cifrada, la carpeta (y si se ve), lo que está por salir, lo que espera tu `si`, los números que faltan y (0.9) la huella del trato y en qué anda cada conversación |
 
 Si un programa tiene `usar socio Proveedor` y todavía no tiene la clave, **corre igual**:
 avisa qué orden falta, y lo que le mande a ese socio queda anotado y sale cuando la clave
@@ -1557,10 +1569,15 @@ compartida. Por cada mensaje de tu socio que trae su firma en regla y cumple lo 
 aceptás:
 
 ```
-Proveedor (control 482 913) te manda Cotizacion { pedido: "A-17", producto: "yerba", cantidad: 10, precio_unitario: 3500, total: 35000, hay: verdadero, vale_hasta: "fin de mes" }
+Proveedor (control 482 913, cifrado) te manda Cotizacion { pedido: "A-17", producto: "yerba", cantidad: 10, precio_unitario: 3500, total: 35000, hay: verdadero, vale_hasta: "fin de mes" }
   escrito el 24/11/2026 10:32 según el reloj de tu socio. Lo recibe: Compras.
+  Trato: pedido A-17: Cotizacion; después te toca Confirmacion.
 ¿Lo entrego? (si / no / despues)
 ```
+
+(Desde la 0.9, al lado del número de control dice `cifrado` o `SIN cifrar`, según la clave.
+El renglón `Trato:` aparece cuando el trato tiene pasos: dice de qué conversación es el
+mensaje y qué sigue. Aunque viaje cifrado, acá lo ves entero: se descifra en tu PC.)
 
 - **`si`**: se le entrega al agente, igual que cualquier mensaje.
 - **`no`**: no se entrega; queda en `rechazados` y a tu socio le vuelve el aviso de que lo
@@ -1668,9 +1685,12 @@ no va adentro de OneDrive** ni de ninguna otra carpeta que se suba sola (en Wind
 
 #### Límites de los socios
 
-- **Sin cifrado.** Quien ve la carpeta compartida lee todos los mensajes, sabe quién habla
-  con quién y puede guardarse copias para siempre. No mandes por acá lo que no pondrías en
-  un mail.
+- **Sin cifrado.** Con una clave sin cifrar (todas las de la 0.8, y las que salen en una PC
+  sin la biblioteca de cifrado), quien ve la carpeta compartida lee todos los mensajes, sabe
+  quién habla con quién y puede guardarse copias para siempre. No mandes por acá lo que no
+  pondrías en un mail. Con una clave **cifrada** (0.9) no los lee, pero sigue viendo
+  bastante: está en
+  [Lo que el cifrado no hace](#lo-que-el-cifrado-no-hace).
 - **Quien puede escribir en la carpeta compartida** puede borrar mensajes, demorarlos,
   desordenarlos y llenarla de basura hasta frenar el intercambio. **No puede** falsificar un
   mensaje ni hacer que se entregue dos veces. Los huecos se ven en `buzon`.
@@ -1717,6 +1737,232 @@ no va adentro de OneDrive** ni de ninguna otra carpeta que se suba sola (en Wind
 - **Una clave tipeada a mano** tiene que ser la que generó Mate: `socio aceptar` no carga
   una "fácil" (todos ceros, por ejemplo) aunque traiga bien sus cifras de control.
 - La carpeta `rechazados` no se limpia sola.
+
+### Agentes que se hablan en su propio idioma, cifrado
+
+La 0.9 le suma tres cosas a los [socios](#dos-negocios-que-se-hablan-los-socios), sin
+agregar una palabra ni una función al lenguaje:
+
+1. **Los mensajes entre dos negocios pueden viajar cifrados.** Quien ve la carpeta
+   compartida (el que administra el OneDrive, alguien con acceso a la red) ve que hay
+   archivos, pero no qué dicen.
+2. **El trato dice también el orden.** Además de qué mensajes existen, `trato.mate` puede
+   decir en qué orden van y quién manda cada uno: primero el pedido, después la cotización,
+   después la confirmación. Mate lo controla al cargar el programa y lo vigila en cada
+   mensaje que sale y que llega.
+3. **Se ve en qué anda cada pedido.** `buzon` muestra, por conversación: por salir, enviado,
+   espera tu `si`, el socio contestó, terminó o rechazado.
+
+"Su propio idioma" es eso: los dos programas se hablan con mensajes que tienen forma, reglas
+y orden acordados en un archivo que los dos negocios tienen igual, y Mate comprueba que sea
+el mismo. No es un idioma secreto ni inventado por los agentes: es el trato, escrito en Mate
+y legible por cualquiera de los dos dueños.
+
+#### La clave dice si va cifrado
+
+No hay un interruptor en el programa, ni en un archivo que se pueda editar. **El modo va
+adentro de la clave**: una clave es *cifrada* o *sin cifrar* desde que se genera (son sus
+últimas 4 cifras, las de control), y eso no se puede cambiar sin cambiar la clave. Con una
+clave cifrada **todo** lo que sale va cifrado y **solo** se entrega lo que llega cifrado.
+
+- `socio invitar` y `nuevo socio` generan una clave **cifrada** si en esa PC está la
+  biblioteca de cifrado, y una sin cifrar si no está (y lo dicen, con la orden para
+  instalarla). Se puede pedir a propósito: `--cifrado` o `--sin-cifrar`.
+- `socio aceptar` no elige: el modo lo trae la clave que te pasaron.
+- Al lado del número de control, las dos pantallas dicen el modo. **Cuando se llamen para
+  comparar el número, comparen también eso**:
+
+  ```
+  Número de control: 482 913 — clave CIFRADA
+  ```
+
+- Para pasar a cifrado con un socio que ya tenés: `socio cifrar comprador.mate Proveedor`.
+  Genera una clave nueva, cifrada, y hay que pasársela al socio como la primera vez (pendrive
+  o dictada) y que él haga `socio aceptar`. Lo que estaba viajando con la clave vieja deja
+  de valer, con aviso, igual que al renovar.
+- Los programas con una clave de la 0.8 **siguen andando igual que antes**, firmados y sin
+  cifrar. Cada vez que corren, Mate avisa una vez por socio que van sin cifrar y con qué
+  orden se cambia.
+
+#### La biblioteca de cifrado
+
+Mate sigue siendo un solo archivo que anda con Python y nada más. El cifrado es lo único
+que pide algo aparte: el paquete `cryptography` de Python, que se instala una vez en cada
+PC:
+
+```
+py -m pip install cryptography
+```
+
+(Si en tu PC Mate corre con `python` en vez de `py`, es `python -m pip install
+cryptography`. Mate muestra la orden exacta para el Python con el que está corriendo.)
+Hace falta internet esa vez. Mate no la instala solo y no baja nada por su cuenta.
+
+Mate **no trae un cifrado propio** escrito a mano: usa el de esa biblioteca (ChaCha20-Poly1305,
+uno de los corrientes), y antes de usarla la prueba con un caso conocido. Si la biblioteca
+falta, está rota o no pasa esa prueba, es como si no estuviera.
+
+**Mate nunca baja a "sin cifrar" por su cuenta.** Si la clave con un socio es cifrada y en
+esa PC falta la biblioteca:
+
+- con ese socio no manda ni entrega nada, y dice cómo instalarla;
+- lo que el programa le mande queda **anotado** en su memoria y sale, cifrado, cuando la
+  biblioteca esté;
+- el resto del programa corre igual.
+
+Tampoco se baja con un descuido o una trampa: un mensaje sin cifrar de un socio de clave
+cifrada se **rechaza** (aunque traiga una firma hecha con esa misma clave); `socio aceptar`
+de una clave sin cifrar, con un socio que hoy es cifrado, **frena** y solo pasa con
+`--sin-cifrar` y tu `si`; `socio renovar` de un socio cifrado, sin la biblioteca, no genera
+una sin cifrar sola; y si el archivo de claves aparece con una clave sin cifrar donde antes
+había una cifrada (una copia vieja restaurada), Mate no la usa hasta que lo resuelvas con
+`socio cifrar` o, a propósito, con `socio renovar --sin-cifrar`.
+
+**Si tu socio todavía tiene Mate 0.8:** no puede cargar una clave cifrada (le dice que la
+clave está mal escrita: "no cierra"), así que no hay forma de quedar a medias. Si igual le
+llegara un mensaje cifrado, su Mate lo rechaza diciendo `mate_buzon: 3`. Los dos tienen que
+tener la 0.9 y la biblioteca.
+
+#### El trato, con pasos
+
+El archivo del trato (el mismo en los dos negocios) ya decía qué mensajes hay. Ahora puede
+decir el orden, con un `contrato conversacion` que nombra a los **dos papeles**:
+
+```
+contrato conversacion {
+    id: "pedido",
+    entre: ["comprador", "proveedor"],
+    inicio: "nuevo",
+    final: ["confirmado", "sin_stock"],
+    pasos: [
+        { estado: "nuevo",       origen: "comprador", mensaje: "Pedido",       sigue: "pedido" },
+        { estado: "pedido",      origen: "proveedor", mensaje: "Cotizacion",   sigue: "cotizado",  campos: { hay: verdadero } },
+        { estado: "pedido",      origen: "proveedor", mensaje: "Cotizacion",   sigue: "sin_stock", campos: { hay: falso } },
+        { estado: "cotizado",    origen: "comprador", mensaje: "Confirmacion", sigue: "confirmando" },
+        { estado: "confirmando", origen: "proveedor", mensaje: "Confirmado",   sigue: "confirmado" }
+    ]
+}
+```
+
+- `id` es el campo que identifica la conversación (acá, el número de pedido). Todos los
+  mensajes del trato lo tienen que traer, como texto, de hasta 60 letras.
+- `entre` son los dos papeles. Cada programa dice cuál hace **el otro**:
+
+  ```
+  usar socio Proveedor como proveedor      # en comprador.mate
+  usar socio Cliente como comprador        # en proveedor.mate
+  ```
+
+  Con `como`, el `acepta` ya no hace falta: sale del trato (lo que ese papel manda). Si lo
+  escribís igual, tiene que coincidir.
+- Cada paso dice: estando en tal `estado`, tal papel (`origen`) manda tal `mensaje` y se
+  pasa a `sigue`. Con `campos` un mismo mensaje puede llevar a dos lados (hay o no hay).
+- Los papeles **se alternan**: manda uno, después el otro. En cada estado manda uno solo.
+  No puede haber vueltas (un pedido que vuelve a un estado anterior), ni estados sin
+  salida, ni estados a los que no se llega. Todo eso es un **error al cargar el programa**,
+  antes de mandar nada, y lo dice `verificar`.
+
+Lo que Mate hace con eso mientras el programa corre:
+
+- **Al mandar.** Un `enviar` (o un `responder`) a un socio que no es el paso que toca es un
+  error en ese renglón, como cualquier otro error del programa: no sale nada.
+- **Al recibir.** Un mensaje del socio que no es el paso que toca se **rechaza antes de
+  preguntarte** `¿Lo entrego?`, y al socio le vuelve el aviso. El pedido queda `rechazado`
+  en los dos lados.
+- **Tu `si` sigue mandando.** Mientras un mensaje del socio espera tu `si`, el programa no
+  puede mandar el paso que le sigue. Si decís `no`, o tu agente falla al atenderlo, esa
+  conversación queda `rechazada` en los dos lados: para seguir hace falta otro pedido.
+- **Si un mensaje llega antes que el anterior** (las carpetas sincronizadas no garantizan el
+  orden), no se rechaza: espera en la carpeta hasta que llegue el que falta.
+
+`probar` no vigila el orden entre negocios (no lee ni escribe nada de socios): una prueba
+puede mandar una `Confirmacion` suelta.
+
+#### La huella del trato
+
+Si los dos negocios tienen el `trato.mate` distinto (uno lo cambió y no avisó), se
+entenderían mal. Por eso Mate calcula una **huella** del trato: 8 cifras que salen de los
+mensajes, sus campos, sus reglas y los pasos (no de los comentarios, los espacios ni el
+orden en que están escritos). La muestran `verificar` y `buzon`:
+
+```
+Trato con Proveedor: vos hacés de comprador, 5 pasos, huella 7669-4348 (tu socio tiene que ver la misma)
+```
+
+Cada mensaje lleva la huella de quien lo manda. Si no es la tuya, el mensaje se rechaza con
+las dos a la vista (`vos tenés la huella 7669-4348 y él manda 1203-5521`) y al socio le
+llega el aviso. **Comparen la huella por teléfono la primera vez**, junto con el número de
+control.
+
+#### En qué anda cada pedido: `buzon`
+
+```
+python mate\mate.py buzon comprador.mate
+```
+
+```
+Socio Proveedor (control 482 913, CIFRADO):
+  Trato: hacés de comprador; huella 7669-4348 (tu socio tiene que ver la misma).
+  Lo último que mandó tu socio trae la misma.
+  Conversaciones (por pedido):
+    - A-17: el socio contestó: Cotizacion entregada; te toca a vos (Confirmacion)
+    - A-18: enviado el 09/12: Pedido; ahora le toca a Proveedor
+    - A-19: espera tu si: Cotizacion de Proveedor (se contesta al correr comprador.mate)
+    - A-16: terminó (confirmado)
+    - A-15: rechazado: el dueño lo descartó
+```
+
+Los estados son seis: **por salir** (anotado, todavía no está en la carpeta compartida),
+**enviado**, **espera tu si**, **el socio contestó**, **terminó** y **rechazado**. `buzon`
+no toca nada: se puede mirar en cualquier momento. Un pedido que queda en "enviado el..."
+muchos días es la señal de que el mensaje se perdió o de que el otro negocio no corrió su
+programa: Mate no lo reenvía solo.
+
+Un socio declarado sin `como` (o un trato sin pasos) anda como en la 0.8: `buzon` dice
+`Sin pasos declarados` y no sigue las conversaciones.
+
+#### Lo que el cifrado no hace
+
+Dicho sin vueltas, para que nadie confíe de más:
+
+- **No está revisado por nadie de afuera.** El cifrado lo hace una biblioteca conocida, pero
+  cómo la usa Mate (cómo saca las claves, qué autentica) lo diseñó y lo probó el mismo
+  proyecto. No es un producto de seguridad certificado. Para algo donde un error cuesta
+  caro (datos de salud, de tarjetas, secretos de verdad), usá una herramienta hecha para
+  eso.
+- **Quien ve la carpeta compartida sigue viendo bastante**: cuántos mensajes van, de qué
+  lado, a qué hora y de qué tamaño aproximado (se rellenan a escalones de 4 KB, así que un
+  pedido y una cotización pesan lo mismo, pero uno muy largo se nota). No ve el tipo de
+  mensaje, los campos ni la huella del trato.
+- **Quien puede escribir en la carpeta** sigue pudiendo borrar, demorar y desordenar
+  mensajes. No puede leerlos, cambiarlos ni inventarlos. Un mensaje borrado no se reenvía.
+- **En tu PC nada va cifrado.** La clave está en `programa.socios.json`, y lo que tu agente
+  guarda está en su memoria, a la vista. Los mensajes que esperan tu `si` y los rechazados
+  sí quedan guardados cifrados, pero con la clave al lado. El cifrado protege lo que cruza
+  entre negocios, no tu máquina: si alguien entra a tu PC, lee todo.
+- **Si la clave se filtra, se lee todo lo anterior.** Quien copie la clave (la invitación,
+  el pendrive, el archivo `.socios.json`) y haya guardado los archivos de la carpeta
+  compartida puede descifrar todos los mensajes viejos de esa clave. No hay "secreto hacia
+  adelante". Renovar la clave protege lo que viene, no lo que ya pasó.
+- **La clave es una sola para los dos.** Cualquiera de los dos puede leer y escribir como el
+  otro: un mensaje no sirve de prueba ante un tercero.
+- **La pantalla no va cifrada.** Lo que Mate te muestra antes del `si`, lo que anota en la
+  traza y lo que tu programa escribe con `mostrar` está en claro, como siempre.
+- **Los avisos de rechazo siguen saliendo sin tu `si`** (cifrados), y le dicen a tu socio
+  qué no aceptaste y por qué (el orden, el trato, el contrato).
+- **El orden lo vigila cada lado por su cuenta.** No hay un tercero que arbitre. Si se
+  restaura una copia vieja de la memoria, o se cambia la clave con un mensaje esperando tu
+  `si` (esa conversación queda "se cortó"), los dos lados pueden quedar viendo cosas
+  distintas del mismo pedido: se arregla hablando y con un pedido nuevo.
+- **Una copia vieja de la memoria** hace repetir números de mensaje. Con cifrado eso no
+  expone nada (cada mensaje lleva además un dato al azar), pero el socio puede rechazar el
+  repetido. Como en la 0.8: ante la duda, renovar la clave.
+- **`--olvidar`** olvida también en qué andaba cada conversación de tu lado; el otro negocio
+  no se entera.
+- **Sin probar en una Windows de verdad ni con una nube real**, igual que el resto de los
+  socios: la instalación de la biblioteca en Windows, y OneDrive, Google Drive o Dropbox
+  moviendo archivos cifrados.
+- Lo demás de [Límites de los socios](#límites-de-los-socios) sigue valiendo.
 
 ### Funciones escritas en Python: `usar python`
 
@@ -3742,6 +3988,34 @@ python mate\pruebas\velocidad.py
 Si igual algo queda lento, la salida es escribir esa parte en Python y llamarla con
 [`usar python`](#funciones-escritas-en-python-usar-python): ahí corre a la velocidad de Python.
 
+## Qué cambió en la 0.9
+
+La 0.9 es para que los agentes de dos negocios **se hablen en su propio idioma, cifrado**:
+los mensajes pueden viajar cifrados, el trato dice también el orden de la conversación, y se
+ve en qué anda cada pedido. No agrega una palabra ni una función incluida (`como` ya
+existía; `entre`, `pasos` y `final` solo significan algo adentro del contrato), y Mate sigue
+sin abrir conexiones de red.
+
+| Qué hay de nuevo | Dónde se explica |
+|---|---|
+| Los mensajes entre socios viajan **cifrados** si la clave es cifrada. El modo va en la clave y se ve al lado del número de control (`clave CIFRADA` o `clave SIN CIFRAR`). Mate nunca baja a sin cifrar por su cuenta | [La clave dice si va cifrado](#la-clave-dice-si-va-cifrado) |
+| Para cifrar hace falta el paquete `cryptography` de Python (`py -m pip install cryptography`). Sin él, todo lo demás de Mate anda igual; con un socio de clave cifrada no se manda ni se entrega hasta instalarlo | [La biblioteca de cifrado](#la-biblioteca-de-cifrado) |
+| `socio cifrar` cambia una clave sin cifrar por una cifrada. `socio invitar`, `aceptar` y `renovar` aceptan `--cifrado` y `--sin-cifrar` | [La clave dice si va cifrado](#la-clave-dice-si-va-cifrado) |
+| `contrato conversacion` con `entre` y `pasos` en el archivo del trato, y `usar socio Proveedor como proveedor`: el orden de la conversación se controla al cargar y se vigila al mandar y al recibir | [El trato, con pasos](#el-trato-con-pasos) |
+| La **huella del trato** (8 cifras): viaja en cada mensaje, y la muestran `verificar` y `buzon`. Si los dos negocios tienen el trato distinto, se nota en el primer mensaje | [La huella del trato](#la-huella-del-trato) |
+| `buzon` muestra en qué anda cada conversación: por salir, enviado, espera tu `si`, el socio contestó, terminó o rechazado | [En qué anda cada pedido](#en-qué-anda-cada-pedido-buzon) |
+| El ejemplo 14 y `nuevo socio` traen el trato con pasos, y el ensayo va cifrado si está la biblioteca | [Dos negocios que se hablan](#dos-negocios-que-se-hablan-los-socios) |
+
+**Lo de la 0.8 se sigue leyendo**: las claves, las memorias y los mensajes firmados de la
+0.8 y la 0.8.1 andan igual que antes, sin cifrar, con un aviso por corrida. Lo único que
+cambia a la vista con un programa viejo: la pregunta `¿Lo entrego?` y `buzon` dicen ahora,
+al lado del número de control, si es cifrado o no (`(control 482 913, SIN cifrar)`).
+
+Lo que el cifrado **no** hace (no fue revisado por nadie de afuera, no esconde cuántos
+mensajes van ni cuándo, no protege tu PC, y si la clave se filtra se lee todo lo anterior)
+está en [Lo que el cifrado no hace](#lo-que-el-cifrado-no-hace). El detalle de lo que se
+hizo está en `MEJORAS.md`, mejora 130.
+
 ## Qué cambió en la 0.8
 
 La 0.8 es para que se hablen los agentes de **negocios distintos, en máquinas distintas**:
@@ -3761,7 +4035,8 @@ conexiones de red: los mensajes viajan como archivos por una carpeta que compart
 | El buzón entre programas de la misma carpeta entrega **solo lo que viene de un programa conocido**, y un aviso de falla solo vale si nombra un mensaje enviado de verdad | [Dos programas que se hablan](#dos-programas-que-se-hablan-el-buzón) |
 | Lo que viene en un sobre (de otro programa o de otro negocio) se muestra y se anota con los caracteres que no se ven o engañan al ojo escritos con su número | [Dos negocios que se hablan](#dos-negocios-que-se-hablan-los-socios) |
 
-El detalle está en `MEJORAS.md`, mejora 128. Lo que todavía no hace (no cifra, no se probó
+El detalle está en `MEJORAS.md`, mejora 128. Lo que todavía no hace (en la 0.8 no cifraba:
+eso llegó con la 0.9; no se probó
 en una Windows de verdad ni con una nube real) está en
 [Límites de los socios](#límites-de-los-socios).
 
@@ -3816,7 +4091,7 @@ El detalle está en `MEJORAS.md`, mejoras 124, 125 y 126.
 
 Una sola cosa de la 0.7 puede frenar algo viejo: `buzon` pasó a ser una orden (ver
 [Qué cambió y puede frenar un programa viejo](#qué-cambió-y-puede-frenar-un-programa-viejo)).
-Lo que todavía no hace está en [Límites de la versión 0.8](#límites-de-la-versión-08).
+Lo que todavía no hace está en [Límites de la versión 0.9](#límites-de-la-versión-09).
 
 ### La 0.7.1: los datos del negocio no se inventan
 
@@ -3914,7 +4189,7 @@ y entonces los comandos que Mate sugiere en pantalla se escriben `mate ...` en v
 ## Qué cambió y puede frenar un programa viejo
 
 Varias mejoras vuelven error cosas que antes corrían. Esta tabla junta todo lo que cambió
-desde la versión 0.2 hasta la 0.8 (`python mate\mate.py --version` dice cuál tenés). Si un
+desde la versión 0.2 hasta la 0.9 (`python mate\mate.py --version` dice cuál tenés). Si un
 archivo viejo deja de andar, casi seguro es por una de estas:
 
 | Qué pasa ahora | Cómo se arregla |
@@ -4067,7 +4342,7 @@ antes, y un programa sin frenos no crea ningún archivo nuevo. `propuestas` y `p
 órdenes nuevas: si tenías un programa llamado `propuestas.mate`, se corre con
 `correr propuestas.mate`.
 
-## Límites de la versión 0.8
+## Límites de la versión 0.9
 
 - Los agentes corren todos dentro del mismo programa, de a uno y en orden (por eso el resultado
   es siempre el mismo). Un agente puede consultarle a una IA de verdad con `consultar_ia`,
@@ -4082,8 +4357,14 @@ antes, y un programa sin frenos no crea ningún archivo nuevo. `propuestas` y `p
   va firmado: la carpeta tiene que ser de confianza. No se probó en una Windows de verdad.
 - Los socios (0.8) conectan dos negocios por una **carpeta compartida**, sin red propia y
   sin servidor: Mate solo lee y escribe archivos, cada lado manda cuando termina y recibe
-  cuando lo corren. Los mensajes van firmados pero **no cifrados**: quien ve la carpeta
-  compartida los lee. La clave es una sola por par de negocios (no sirve de prueba ante un
+  cuando lo corren. Con una clave sin cifrar los mensajes van firmados pero **no cifrados**:
+  quien ve la carpeta compartida los lee. Con una clave cifrada (0.9) no los lee, pero hace
+  falta instalar un paquete de Python (`cryptography`) en las dos PC, el cifrado **no fue
+  revisado por nadie de afuera**, y quien ve la carpeta sigue viendo cuántos mensajes van,
+  de qué lado y cuándo (ver
+  [Lo que el cifrado no hace](#lo-que-el-cifrado-no-hace)). El orden de la conversación
+  (0.9) lo vigila cada negocio con su copia del trato: no hay un tercero que lo arbitre, y
+  un mensaje perdido no se reenvía. La clave es una sola por par de negocios (no sirve de prueba ante un
   tercero), nada se entrega sin un `si` (no hay entrega automática), son dos negocios por
   carpeta, y no hay `preguntar` entre negocios. **No se probó en una Windows de verdad**
   (los permisos del archivo de la clave, tipear la clave sin que se vea) **ni con un
