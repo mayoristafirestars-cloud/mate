@@ -5358,3 +5358,380 @@ buzón, copiar antes `buzon_ventas.mate`, `buzon_deposito.mate` y `buzon_mensaje
 **Lo que sigue**: la vuelta 4 del cambio 1 (P102, con P103 a P105 si entran); después, el
 cierre de verdad: `VERSION` a 0.7, "Qué cambió en la 0.7", "Límites de la versión 0.7", la
 prueba del número de versión y P133. Recién ahí, y con P161 (1) resuelto, B.
+
+## Mate 0.9: un idioma propio entre agentes, cifrado
+
+**Registro del integrador** (rama `equipo/mate-0.9`, que sale de `main` = Mate 0.8.1 publicado;
+sobre `0fac30e` más el commit que trae este registro; todo en commits locales, sin subir nada y
+sin tocar `main` ni `.github`). Va al final del archivo, como se pidió: lo de la 0.8 y la 0.8.1
+(más arriba, antes de "Estado final de la 0.7") no se tocó. Lo que esta sección cierra de la
+lista P245 a P274 se dice acá y no se corrigió allá.
+
+**Estado: la 0.9 está APROBADA en la vuelta 2 (sobre `0fac30e`) y NO está publicada.** Hubo
+dos vueltas. No queda ningún problema alto ni medio abierto; quedan bajos (P275 a P301, más lo
+que sigue abierto de la 0.8 y la 0.8.1). **Aprobada quiere decir revisada y probada en Linux,
+con Python 3.13, sin IA y con carpetas locales. No se probó en una Windows de verdad** (ni la
+instalación de `cryptography` con `py -m pip`, ni PowerShell, ni el Bloc de notas), **ni con
+OneDrive, Google Drive o Dropbox reales, ni con Python 3.10, 3.11, 3.12 o 3.14. El cifrado no
+lo revisó nadie de afuera del equipo.** Antes de publicar conviene leer P288 (el único bajo por
+el que un mensaje puede salir a la vista) y P287 y P292 (dos cosas que se apartan de la letra
+de la dirección).
+
+### Origen
+
+La visión del dueño, textual y resumida: "Mate es sobre todo un lenguaje PARA AGENTES: agentes
+que pueden encriptar y comunicarse individualmente con su propio lenguaje; un lenguaje
+específico entre agentes". Aclarado con él: cada PAR de agentes o negocios acuerda un
+VOCABULARIO PROPIO (sus mensajes, sus reglas, sus pasos) que viaja CIFRADO y que un tercero no
+entiende, pero que el dueño SÍ puede leer en castellano. No es que los agentes inventen solos
+un idioma opaco: el `si` humano sigue valiendo y el dueño siempre ve el mensaje descifrado
+antes de aprobar.
+
+### Decisiones del coordinador (alcance cerrado; chico y bien hecho)
+
+1. **Cifrado entre socios.** La biblioteca estándar de Python no trae cifrado autenticado y no
+   se escribe criptografía a mano: se usa el paquete `cryptography` (AEAD) SOLO si está
+   instalado. Es opcional: Mate sigue siendo un solo archivo que anda sin instalar nada
+   (firmado, no cifrado, como hasta hoy, y diciéndolo). Reglas:
+   - (a) las claves de cifrado se derivan de la clave del socio que ya existe, con HMAC/HKDF de
+     la biblioteca estándar, separadas por sentido y de las de firma;
+   - (b) nonce único por mensaje sin depender del reloj;
+   - (c) se cifra el mensaje (tipo, campos y todo lo que revele el vocabulario) y se autentica
+     TODO el sobre;
+   - (d) sin vuelta atrás silenciosa: con un socio marcado "cifrado", un sobre sin cifrar se
+     RECHAZA, y si falta la biblioteca Mate no manda ni entrega con ese socio y dice cómo
+     instalarla (`py -m pip install cryptography`); nunca degrada solo;
+   - (e) la 0.8.1 que recibe un sobre cifrado lo rechaza con un motivo claro (formato con
+     versión); un sobre firmado de la 0.8 se sigue leyendo con socios no cifrados;
+   - (f) nada de claves ni texto descifrado en traza, errores o bitácora más allá de lo de hoy.
+2. **Vocabulario propio por par ("el trato").** Una HUELLA del trato (hash de la declaración de
+   tipos y de la conversación) viaja dentro del sobre para detectar que los dos lados tienen
+   versiones distintas, con error en castellano simple; `buzon` y `verificar` muestran la
+   huella corta para compararla por teléfono.
+3. **Los pasos de la conversación entre socios.** El trato declara el orden permitido de los
+   mensajes (quién manda qué después de qué, con final declarado y sin vueltas infinitas),
+   verificado al cargar y vigilado al mandar y al recibir. Reusar la sintaxis existente; como
+   mucho una palabra clave nueva y ninguna función incorporada.
+4. **Estados visibles.** `buzon` muestra por conversación en qué paso está, para que un mensaje
+   perdido se note.
+5. Ejemplo 14 y `nuevo socio` al día, manual con una sección franca sobre los límites,
+   MEJORAS, versión 0.9.
+
+Pruebas: las de cifrado con `pytest.importorskip` (tienen que correr y pasar donde la
+biblioteca está) y el camino "falta la biblioteca" simulando la ausencia. Compatibilidad con
+memorias y sobres de la 0.8 y la 0.8.1. **Fuera de alcance**: red, servidores, directorio de
+socios, grupos de más de dos, firmas de clave pública, que la IA elija a quién escribir o
+invente mensajes, entrega sin `si`.
+
+**Decisiones tomadas por el implementador dentro de ese alcance** (las informó él o las señaló
+la revisión; el coordinador las puede revertir):
+
+- **El modo "cifrado" va DENTRO de la clave** (un segundo control de 4 cifras), no como una
+  marca suelta del `.socios.json`. El acuerdo de los dos lados es `socio cifrar` de un lado y
+  `socio aceptar` del otro. El campo `"cifrado": true` del archivo es derivado: editarlo a mano
+  deja el archivo ilegible y Mate no manda ni recibe con ese socio. Se aparta de la letra de
+  (d) y la cumple con más fuerza que una marca editable (P287).
+- ChaCha20-Poly1305. Clave por sentido y por mensaje, derivada con HMAC de una sal al azar y
+  del número de secuencia. Sobre versión 3 (`mate_buzon: 3`), relleno a escalones de 4096.
+- **Orden nueva `socio cerrar`** (vuelta 2), que no estaba en la lista del coordinador: salió
+  del medio 2 de la revisión. No es palabra clave ni función (P292).
+- Ninguna palabra clave ni función nueva: los pasos reusan `contrato conversacion` con `entre`
+  y `pasos`, y `usar socio X como papel`. Quedan 36 de 40 y 48 de 48.
+- El tope explícito de tamaño por sobre cifrado que pedía la crítica (R2) no se codificó
+  aparte: lo cubren el tope de 8 KB por mensaje y `MAX_CIFRADO`.
+
+### Qué se implementó y quién
+
+`git log origin/main..HEAD` antes de este registro: dos commits, los dos del implementador.
+El revisor, el probador y el de seguridad no cambiaron archivos. El integrador solo escribe
+este registro.
+
+| Commit | Qué |
+|---|---|
+| `f79f2ee` | 0.9, vuelta 1: cifrado opcional con `cryptography`, `socio cifrar`, `--cifrado` y `--sin-cifrar`, el trato con pasos, la huella del trato, los estados en `buzon`, ejemplo 14 y `nuevo socio`, manual, MEJORAS 130, ayuda, `docs/index.html` (solo el número), `VERSION = "0.9"`, `mate/pruebas/test_cifrado.py` nuevo |
+| `0fac30e` | Correcciones de la revisión sobre `f79f2ee`: los tres medios (estado equivocado en `buzon`, conversaciones que no cierran nunca, la orden de instalación en PowerShell) y varios bajos; orden nueva `socio cerrar` |
+
+`git diff --stat origin/main..0fac30e`: 10 archivos, 5053 renglones agregados y 212 quitados
+(`mate/pruebas/test_cifrado.py` +2629, `mate/mate.py` +2086, `mate/README.md` +391,
+`mate/MEJORAS.md` +63, y cambios chicos en `mate/pruebas/test_mate.py`,
+`mate/pruebas/test_socios.py`, los tres archivos del ejemplo 14 y `docs/index.html`).
+
+Detalle por punto (según el implementador):
+
+- **Cifrado (1)**: sobre v3 `{mate_buzon: 3, socio, sal, cifrado}`; todo lo que va en claro
+  está autenticado; el interior es de lista cerrada; la marca y el nombre del archivo salen de
+  los bytes cifrados. Una sola puerta a la biblioteca (`biblioteca_de_cifrado`,
+  `estado_del_cifrado`), que se prueba con el caso conocido de la RFC 8439 una vez por
+  proceso: si falta, está rota o no pasa el caso, cuenta como ausente (falla cerrado). Desde
+  la vuelta 2, una biblioteca rota se anuncia como "está instalada pero no sirve" y su pánico
+  no llega a la pantalla.
+- **Nunca baja solo a sin cifrar (1d)**: sin biblioteca no manda, no mira ni entrega con ese
+  socio, y lo que iba a salir queda anotado. Un sobre firmado de un socio cifrado se rechaza
+  aunque la firma cierre. `socio aceptar` de una clave sin cifrar sobre un socio cifrado frena
+  (pide `--sin-cifrar` y un `si`, y desde la vuelta 2 cuenta los mensajes anotados que
+  saldrían a la vista). `socio renovar` sin biblioteca no genera sola una clave sin cifrar.
+  Hay un pestillo `fue_cifrado` contra una clave sin cifrar restaurada (con el hueco de P288).
+- **A la vista del dueño**: el número de control se muestra con el modo, como
+  `056 338 (clave CIFRADA)` o `(clave SIN CIFRAR)`; la pregunta del `si` y `buzon` dicen
+  "cifrado" o "SIN cifrar"; hay un aviso por corrida por cada socio sin cifrar.
+- **Trato con pasos (3)**: `contrato conversacion { id, entre, inicio, final, pasos }` y
+  `usar socio X como papel [acepta ...]`. Al cargar se controla: dos papeles, alternancia, un
+  turno por estado, sin vueltas, sin estados sueltos ni sin salida, el campo del id, que
+  `acepta` coincida con el trato y que mi papel no mande lo que nunca le toca. Al mandar, el
+  error sale en el renglón y no se contesta lo que todavía espera el `si`. Al recibir, se
+  rechaza antes del `si` con código `orden`; lo que llega antes que su anterior espera en vez
+  de rechazarse (hasta un día, desde la vuelta 2); el "no", la falla y el aviso autenticado
+  cierran la conversación en los dos lados. Tope de 250 conversaciones abiertas.
+- **Huella del trato (2)**: sha256 canónico, 8 cifras a la vista (`NNNN-NNNN`). Viaja en cada
+  mensaje; tratos distintos se rechazan mostrando las dos huellas (código `trato`), y un socio
+  que no manda ninguna recibe su propio motivo (`sin_trato`). La muestran `verificar` y
+  `buzon`.
+- **Estados (4)**: `buzon` muestra por conversación "por salir", "enviado", "espera tu si",
+  "el socio contestó", "terminó", "rechazado", "cerrada a mano" y "se cortó" (si cambió la
+  clave con algo en el aire). Los pendientes de un socio cifrado se muestran descifrando en
+  memoria; sin biblioteca no adivina.
+- **`socio cerrar programa.mate Socio PEDIDO [PEDIDO...]` o `--todas`** (vuelta 2): pide un
+  `si`, cambia la memoria con su candado y deja la conversación "cerrada a mano" de ese lado.
+- **Ejemplo 14, `nuevo socio`, manual (5)**: el ensayo va cifrado si la biblioteca está y
+  firmado si no. En `mate/README.md`, sección nueva "Agentes que se hablan en su propio
+  idioma, cifrado", con "Lo que el cifrado no hace", "Qué cambió en la 0.9", la tabla de
+  órdenes y los límites de la versión. MEJORAS 130. `docs/index.html` solo cambió el número.
+- **Compatibilidad**: claves, memorias y sobres firmados de la 0.8 y la 0.8.1 se leen igual;
+  un socio sin cifrar y sin pasos manda sobres con exactamente las claves de antes.
+
+**Pruebas existentes que cambiaron** (ninguna salteada ni aflojada, según el implementador; el
+integrador buscó `skip` y `xfail` en el diff de `test_socios.py` y `test_mate.py` contra
+`origin/main` y no hay, ni se quitó ninguna función de prueba: siguen 92 y 789).
+`test_socios.py` corre como una PC sin biblioteca (el camino firmado de la 0.8) y actualiza
+textos que cambiaron a propósito (la pregunta del `si`, el formato del número de control, el
+motivo del lado que mandó). `test_mate.py` actualiza los números de versión y el título de
+límites.
+
+### Vueltas
+
+**Vuelta 1, sobre `f79f2ee` — NO aprobada (tres problemas medios).**
+
+- Medio 1: estado equivocado en `buzon`. Si el socio no atendía el ÚLTIMO mensaje del trato,
+  un lado quedaba en "terminó" y el otro en "rechazado".
+- Medio 2: conversaciones que no cierran nunca, contra un tope de 250 abiertas.
+- Medio 3: la orden alternativa para instalar la biblioteca empezaba con comillas y no se
+  podía pegar en PowerShell.
+- Evidencia del implementador sobre `f79f2ee`: `pytest mate/pruebas mate/modelo` 1713 pasan
+  (10 min 40 s), `probar mate/ejemplos` 157 de 157 en 25 archivos, `probar mate/curso` 37 de
+  37 en 26 archivos, con `cryptography` 50.0.1 instalada. Antes de eso, una corrida completa
+  fue cortada por el límite de tiempo del entorno y otra dio 3 fallas por textos de versión
+  viejos en las pruebas, que se corrigieron.
+- El detalle de los veredictos de esta vuelta no llegó al integrador: lo que hay es lo que la
+  vuelta 2 dice haber corregido.
+
+**Vuelta 2, sobre `0fac30e` — APROBADA (revisor, probador y seguridad; ningún alto ni medio
+abierto).**
+
+- Medio 1, corregido: el aviso pasa mi lado de "terminó" a "rechazado", solo en la
+  conversación que terminó con ESE mensaje mío; un mensaje final que todavía no salió figura
+  "por salir".
+- Medio 2, corregido con `socio cerrar`; el error del tope dice la orden y `buzon` la sugiere.
+- Medio 3, corregido: va la ruta pelada, o `& 'C:\ruta con espacios\python.exe' -m pip ...` si
+  trae espacios. Probado por pruebas de la función con rutas de Windows, no en una Windows.
+- Bajos corregidos (según el implementador): el motivo `sin_trato`; tres pruebas de caminos de
+  la 0.8 con clave cifrada; textos de `buzon` y de `nuevo socio`; el renglón del comprador
+  del ejemplo 14; el aviso de biblioteca rota; el aviso que todavía espera el `si`; el sobre
+  repetido (se borra con un renglón de aviso); el mensaje imposible con número salteado (se
+  rechaza al día); el pendiente cuyo archivo se borró; tres límites que faltaban en el manual;
+  antes del `si` se muestra el número exacto que recibe el agente.
+- Evidencia del implementador: `pytest` completo 1717 pasan (580 s, ninguna salteada; ver
+  más abajo la cuenta del integrador, que da 1735);
+  `probar mate/ejemplos` 157 de 157; `probar mate/curso` 37 de 37.
+- Evidencia del revisor, el probador y el de seguridad: los 17 bajos que informaron traen su
+  forma de reproducirlos y están abajo (P275 a P291). Los datos que recibió el integrador no
+  dicen quién informó cada uno; por el contenido, P275 a P282 son del revisor (varios
+  deducidos leyendo el código y dichos así), P283 a P287 del probador (hizo el ensayo de
+  `nuevo socio` con la biblioteca tapada por un `sitecustomize`, cambió una clave a mano y
+  probó contra el `mate.py` de `origin/main`) y P288 a P291 del de seguridad (el pestillo, lo
+  que queda en el registro de errores, el número recortado y los límites que faltan en el
+  manual). Ninguno marcó un alto ni un medio.
+
+**Lo que repitió el integrador sobre `0fac30e`** (Linux, Python 3.13.18, `cryptography`
+50.0.1, `MATE_SIN_REGISTRO=1`): `--version` dice "Mate 0.9"; `probar mate/ejemplos` 157 de 157
+en 25 archivos; `probar mate/curso` 37 de 37 en 26 archivos; `test_cifrado.py` solo, 108
+pasan y ninguna salteada; hay un único `import` de `cryptography` en `mate.py`. Reproduje
+P289 (`tapar_datos` deja `ZETA-SECRETO-99` intacto) y P290 (`no_entra_de_socio` da `None` y
+`valor_ajeno` termina en `...`). **No repetí** los pasos de `nuevo socio`, ni los caminos sin
+biblioteca, ni nada contra la 0.8.1.
+
+**Una cuenta que no cerraba, y por eso el integrador corrió la batería entera.** El
+implementador informó 1717 pruebas para la vuelta 2, pero sobre `0fac30e` `pytest` junta 1735
+(1627 de la 0.8.1 más las 108 de `test_cifrado.py`; en la vuelta 1 eran 86 y daba 1713). La
+corrida completa del integrador sobre `0fac30e` dio **1735 pasan, 0 fallan, ninguna salteada
+(597 s)**. El 1717 del implementador es, entonces, de una corrida anterior a las últimas 18
+pruebas que agregó: el número bueno para este commit es 1735. No encontré ninguna prueba que
+falle ni que se saltee.
+
+### Qué pasó con los pendientes de la 0.8 y la 0.8.1
+
+- **P246, cerrado casi entero**: antes del `si` se muestra el valor exacto que recibe el
+  agente (999.9999999999999 ya no se ve como 1000). Queda el resto de P290.
+- **P270, cerrado**: el renglón del comprador ya no afirma que el pedido "ya salió".
+- **P271, cerrado a medias**: existe `socio cerrar` para cerrar un pedido al que se le dijo
+  "no". El agente del ejemplo no se entera del cierre (P277) y el otro negocio tampoco (P292).
+- **P248**: sigue sin haber reenvío de un mensaje perdido, pero ahora `buzon` muestra en qué
+  quedó cada conversación y el pedido perdido se nota.
+- **Siguen abiertos sin tocar**: P250 (lo primero a probar en Windows), P253 a P269 y P272 a
+  P274.
+
+### Problemas abiertos (todos bajos)
+
+Nuevos de la 0.9, salvo donde dice "ya estaba". P275 a P291 vienen de la revisión de la
+vuelta 2; P292 a P301, de lo que el implementador dejó pendiente.
+
+- **P275**: `buzon` (y el aviso del tope de conversaciones) imprime una orden con un comodín
+  en mayúsculas, `... socio cerrar comprador.mate Proveedor PEDIDO`. Pegada tal cual no cierra
+  nada (el error es claro y lista las abiertas). Además aparece siempre que hay alguna
+  conversación abierta, aunque ande normal, y puede tentar a cerrar algo vivo. Reproducir:
+  `nuevo socio`, correr `comprador.mate`, `buzon comprador.mate` y pegar el renglón.
+- **P276**: si los dos negocios agregan `como` con pedidos a medio camino (empezados sin pasos
+  o con la 0.8.1), esos pedidos no pueden seguir: Mate los toma como nuevos y rechaza el paso
+  siguiente. Ni el manual ni `nuevo socio` avisan que hay que terminar o renumerar los pedidos
+  en curso antes. Deducido del código (`dar_paso` con charla `None`); no reproducido entero.
+- **P277**: en el ejemplo 14, después de cerrar o de que quede rechazado un pedido ya
+  cotizado, el comprador sigue preguntando "¿Confirmás el pedido A-17?" en cada corrida; con
+  `si` la corrida termina con error (código 1). Reproducir: ensayo hasta el paso 4,
+  `socio cerrar comprador.mate Proveedor A-17` con `si`, correr y contestar `si`.
+- **P278**: un mensaje del socio que se rechaza deja ese número de pedido "rechazado" de mi
+  lado aunque yo nunca lo haya usado; después no puedo empezar un pedido con ese número (queda
+  usar otro o `--olvidar`). El socio está autenticado: no es un ataque de terceros, pero un
+  error suyo me quema números. Reproducir: una Cotizacion válida del proveedor para P-7 sin
+  haber pedido P-7.
+- **P279**: con un socio sin cifrar, cada corrida de cada lado avisa "Para cifrarlos: ...
+  socio cifrar ...", también al socio que todavía no aceptó la clave cifrada que el otro ya
+  generó: si sigue el consejo genera otra clave en vez de aceptar. El aviso no dice "o aceptá
+  la de tu socio". Además es un renglón nuevo en cada corrida para todos los que vienen de la
+  0.8.
+- **P280**: un programa no puede tener a la vez un `contrato conversacion` interno y el trato
+  con `entre` traído con `usar`: sale "solo se admite un contrato de conversación por
+  programa". El manual no lo dice. Deducido del código; no ejecutado.
+- **P281**: cuando los pasos dan una vuelta que deja un final sin alcanzar, `verificar` dice
+  "al estado 'confirmado' no se llega nunca desde el inicio" en vez de decir que hay una
+  vuelta. Reproducir: en el trato del ejemplo 14, último paso con `sigue: "cotizado"`.
+- **P282**: un mensaje que espera "porque falta uno anterior" se rechaza al día solo si entró
+  en la tabla de trabados; con la tabla llena (`MAX_A_MEDIO_LLEGAR`) queda en la carpeta sin
+  vencer. Visto leyendo el código; caso muy raro.
+- **P283**: con la biblioteca ausente, `buzon` muestra "Por salir: 1 mensaje" y el aviso de la
+  biblioteca, pero el renglón de la conversación no refleja lo anotado (sigue "te toca a
+  vos"), mientras el vigilante del orden ya la da por avanzada. Es solo de pantalla: nada sale
+  en claro.
+- **P284**: si en el `.socios.json` aparece a mano una clave sin cifrar donde había una
+  cifrada, `correr` lo explica bien y `buzon` da otro motivo ("se perdió la cuenta de los
+  mensajes... renovar la clave"). El comportamiento es seguro (no sale nada).
+- **P285**: los avisos de "falta la biblioteca" son un solo renglón de unos 400 caracteres y
+  se repiten en `correr` y en `buzon`: en una ventana angosta la orden para copiar queda
+  enterrada. `nuevo socio` sí la pone en renglón aparte.
+- **P286** (ya estaba; no se arregla desde la 0.9): una 0.8.1 que recibe una INVITACIÓN de
+  clave cifrada contesta "no es una invitación de Mate entera (o está dañada)", sin decir que
+  hay que actualizar. La 0.9 lo avisa del lado que genera la clave y el manual lo cuenta. Un
+  SOBRE cifrado que llega a la 0.8.1 sí se rechaza con versión ("dice mate_buzon: 3 y acá solo
+  valen los firmados, que dicen 2"): el punto (e) se cumple.
+- **P287** (nota de diseño, no falla): el modo va dentro de la clave y no en una marca del
+  `.socios.json` acordada por una orden, como decía la dirección. Comprobado: editar
+  `"cifrado": true` a `false` deja el archivo ilegible (falla cerrada). Para que el
+  coordinador lo sepa y lo confirme.
+- **P288** (seguridad; el más serio de los bajos): el pestillo `fue_cifrado` no se arma si la
+  biblioteca falta desde la primera corrida con una clave cifrada (`Socios.preparar` hace
+  `continue` antes de anotarlo, cerca del renglón 6395 de `mate.py`). Si después el dueño hace
+  `socio quitar` y `socio invitar` (o `aceptar`) y la clave nueva sale sin cifrar, lo anotado
+  cuando el canal era cifrado sale firmado y a la vista, sin pregunta ni conteo (solo los
+  avisos generales). `socio renovar` sí frena. Hace falta que el dueño mismo quite y vuelva a
+  invitar sin cifrar, por eso quedó en bajo; pero es una baja de modo que nadie pregunta.
+  Arreglo sugerido: anotar `fue_cifrado` también en la rama sin biblioteca, o que `invitar` y
+  `aceptar` cuenten lo anotado aunque no haya ficha previa. Reproducir: par con clave cifrada,
+  `mate.biblioteca_de_cifrado` tapada, correr el comprador con un Pedido, `socio quitar` con
+  `si`, `socio invitar`, correr: aparece un sobre `mate_buzon: 2` con el mensaje a la vista.
+- **P289** (seguridad, punto (f)): los errores nuevos del trato llevan el número de pedido sin
+  comillas y `tapar_datos` no lo tapa. Ese número puede ser texto del socio que viajó cifrado;
+  con el registro de errores de uso encendido quedaría en `errores_de_uso.txt`, en claro
+  (archivo local). La prueba de fugas corre con el registro apagado y no lo cubre. Arreglo:
+  poner el pedido entre comillas en esos textos. Reproducido por el integrador con
+  `tapar_datos` (sin escribir el registro).
+- **P290** (ya estaba de fondo): un número muy chico con muchas cifras (del orden de 1e-44,
+  con más de 12 cifras significativas) pasa el tope de `no_entra_de_socio`, que mide el texto
+  redondeado, pero `valor_ajeno` muestra el exacto recortado con `...`: el dueño ve el número
+  recortado antes del `si` y el agente lo recibe entero. Impacto práctico nulo. Arreglo: que
+  las dos midan el mismo texto.
+- **P291**: al manual le faltan dos límites en "Lo que el cifrado no hace": la huella de la
+  clave va en claro en cada sobre y es estable por par (quien ve la carpeta enlaza todos los
+  mensajes de esa clave), y se distingue un rechazo automático de una respuesta aprobada con
+  el `si`. Además conviene decir junto a "queda anotado en su memoria" que lo anotado sin
+  salir queda en claro en la memoria local.
+- **P292**: `socio cerrar` es una orden nueva fuera de la lista del coordinador; escribe la
+  memoria desde una orden (con candado). No le avisa al otro negocio por sí sola: se entera
+  solo si sigue esa conversación o si tenía un mensaje esperando el `si`. No hay cierre
+  automático por antigüedad. Está en el manual.
+- **P293**: si se restaura la carpeta ENTERA del programa a antes de `socio cifrar`, Mate
+  sigue mandando sin cifrar: desde esa PC no lo puede detectar. Solo documentado (hacer
+  `socio cifrar` antes de correr).
+- **P294** (ya estaba): memoria del receptor restaurada más un sobre viejo repuesto: se toma
+  por nuevo y vuelve a pedir el `si`. Solo documentado.
+- **P295**: si se pierde el archivo de un pendiente, no se le puede mandar aviso al socio (ya
+  no se tiene el id del sobre): Mate le dice al dueño que le avise él.
+- **P296**: no hay secreto hacia adelante: una clave filtrada lee todo lo anterior. Y la clave
+  compartida no da prueba ante terceros. Está dicho en el manual, no resuelto.
+- **P297**: la convergencia de los dos lados no está garantizada si se cambia la clave con un
+  mensaje esperando el `si` (queda "se cortó" de un lado), si se restaura una memoria vieja o
+  si se usa `--olvidar`: se arregla con un pedido nuevo. No hay reenvío ni arbitraje del
+  orden por un tercero.
+- **P298**: quien ve la carpeta compartida sigue viendo cantidad de mensajes, lado, hora y
+  tamaño por escalones (solo documentado), y con un socio SIN cifrar la huella del trato y el
+  papel viajan a la vista en el sobre firmado.
+- **P299**: `buzon` valida la forma, el modo y el `acepta` de un pendiente, pero no su
+  contrato completo (no carga el intérprete).
+- **P300**: `docs/index.html` solo cambió el número de versión: no cuenta el cifrado ni los
+  pasos.
+- **P301** (sin probar en Windows): la instalación de `cryptography` con `py -m pip`, la forma
+  `& ruta` de PowerShell, y el tapado de la salida de errores mientras se carga la biblioteca.
+
+**Decisiones que pide el integrador al coordinador**: P288 (¿se arregla antes de publicar? es
+el único camino conocido por el que algo pensado para ir cifrado sale a la vista), P287 (¿vale
+el modo dentro de la clave en lugar de la marca del archivo?), P292 (¿se queda `socio cerrar`,
+y tiene que avisarle al socio?), P289 (arreglo de pocos renglones) y P275, P279 y P285 (textos
+que el dueño va a ver en cada corrida).
+
+### Límites conocidos (están en el manual, salvo donde se aclara)
+
+- El cifrado esconde el contenido del mensaje a quien ve la carpeta compartida. No esconde
+  que los dos negocios se escriben, cuántas veces, cuándo ni el tamaño por escalones.
+- En la PC de cada uno nada va cifrado: memoria, bitácora y lo anotado sin salir quedan en
+  claro. Los rechazados cifrados quedan ilegibles. La IA, si el programa la usa, recibe el
+  texto descifrado.
+- La clave es compartida: cualquiera de los dos pudo escribir cualquier mensaje, así que no
+  sirve de prueba ante un tercero. Y quien consiga la clave lee todo lo anterior.
+- Sin la biblioteca, con un socio cifrado no se manda ni se entrega nada hasta instalarla.
+- El socio necesita Mate 0.9 o más nuevo y la biblioteca para una clave cifrada.
+- Lo que el manual todavía no dice está en P276, P280 y P291.
+
+### Sin probar
+
+- **Windows de verdad**: nada de la 0.9 (P301), más lo pendiente de la 0.8 y la 0.8.1 (P250
+  antes que nada, P273).
+- **Carpetas sincronizadas reales** (OneDrive, Google Drive, Dropbox) con archivos cifrados.
+- **Otras versiones de Python**: la batería corrió solo con 3.13. En 3.10, 3.11, 3.12 y 3.14
+  el implementador solo comprobó que `mate.py` y `test_cifrado.py` compilan.
+- **Versiones viejas de `cryptography`**: solo se probó la 50.0.1.
+- **Modelo real**: nada (el ejemplo 14 no usa IA).
+- **Revisión del cifrado por alguien de afuera**: ninguna.
+
+**Para el dueño, en Windows** (parado en la carpeta que tiene adentro a `mate`)
+
+```
+py mate\mate.py --version
+py -m pip install cryptography
+py -m pytest mate\pruebas mate\modelo -q -p no:cacheprovider
+py mate\mate.py probar mate\ejemplos
+py mate\mate.py nuevo socio ensayo
+```
+
+`--version` tiene que decir "Mate 0.9". Conviene hacer `nuevo socio` dos veces, en carpetas
+distintas: una antes de instalar la biblioteca (el ensayo va firmado y lo dice) y otra después
+(va cifrado), y en las dos mirar `buzon` después de cada paso.
+
+**Lo que sigue**: las decisiones de arriba (P288 primero), probar en la PC del dueño con la
+biblioteca instalada, y recién después publicar.
