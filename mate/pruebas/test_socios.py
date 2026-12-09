@@ -2583,7 +2583,7 @@ def test_ejemplo_14_el_no_a_un_aviso_de_falla_no_deja_el_pedido_esperando_callad
     # Las corridas siguientes ya no son mudas: el pedido que espera se nombra cada vez.
     for _ in range(2):
         salida, err = _correr(capsys, monkeypatch, comprador)
-        assert "El pedido A-17 ya salió y espera la cotización del proveedor" in salida
+        assert "El pedido A-17 ya está hecho y espera la cotización del proveedor" in salida
         assert "hablá con él" in salida and "otro número de pedido" in salida
 
 
@@ -2599,7 +2599,7 @@ def test_ejemplo_14_el_no_a_la_cotizacion_tampoco_deja_el_pedido_callado(
     assert "te manda Cotizacion" in salida and "tu socio recibe el aviso" in salida
     assert "Es un aviso, no un pedido nuevo" not in salida  # eso es solo de las fallas
     salida, err = _correr(capsys, monkeypatch, comprador)
-    assert "El pedido A-17 ya salió y espera la cotización del proveedor" in salida
+    assert "El pedido A-17 ya está hecho y espera la cotización del proveedor" in salida
     assert "¿Confirmás" not in salida
 
 

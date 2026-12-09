@@ -53,7 +53,7 @@ agente Compras {
             }
             # Y si sigue esperando una respuesta, también se dice: que no espere callado.
             si pedidos[p.pedido].estado == "pedido" {
-                mostrar("El pedido {p.pedido} ya salió y espera la cotización del proveedor. Si llegó, Mate te la muestra acá abajo. Si no llega más, o le dijiste que no a lo que mandó el proveedor, hablá con él: para pedirlo de nuevo hace falta otro número de pedido.")
+                mostrar("El pedido {p.pedido} ya está hecho y espera la cotización del proveedor (si más arriba Mate avisa que con el proveedor no manda nada, todavía no salió: sale cuando eso se arregle). Si llegó, Mate te la muestra acá abajo. Si no llega más, o le dijiste que no a lo que mandó el proveedor, hablá con él: para pedirlo de nuevo hace falta otro número de pedido.")
             }
             si pedidos[p.pedido].estado == "confirmando" {
                 mostrar("El pedido {p.pedido} ya está confirmado de tu lado y espera el aviso del proveedor. Si llegó, Mate te lo muestra acá abajo. Si no llega más, hablá con él.")

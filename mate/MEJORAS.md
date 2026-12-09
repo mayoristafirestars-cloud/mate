@@ -1228,6 +1228,18 @@ cerrar la 0.8. Sin palabras ni funciones nuevas (siguen 36 y 48).
   (código `trato`), con las dos huellas a la vista. La muestran `verificar` y `buzon`.
 - **`buzon`** muestra por conversación: por salir, enviado, espera tu `si`, el socio
   contestó, terminó, rechazado (y "se cortó" si cambió la clave con algo en el aire).
+- **Lo que corrigió la revisión.** El último mensaje del trato, si el socio no lo atiende,
+  ya no deja "terminó" de un lado y "rechazado" del otro (el aviso lo pasa a rechazado), y
+  mientras no salió figura "por salir". La orden `socio cerrar programa.mate Socio PEDIDO`
+  (o `--todas`) cierra de un lado las conversaciones que no van a seguir: sin ella, al
+  llegar al tope de 250 abiertas la única salida era `--olvidar` en los dos negocios; el
+  aviso del tope dice la orden. La orden para instalar la biblioteca con el Python en uso
+  se puede pegar en PowerShell (ruta pelada, o con `&` si trae espacios). Un socio que no
+  manda huella recibe su propio motivo (`sin_trato`), no "trato distinto". Un pendiente
+  cuyo archivo se borró ya no traba la conversación; un mensaje imposible con número
+  salteado se rechaza al día; un sobre repetido se borra con aviso; una biblioteca rota no
+  ensucia la pantalla ni se anuncia como "falta"; antes del `si` los números se muestran
+  exactos; y `socio aceptar --sin-cifrar` cuenta lo anotado que va a salir a la vista.
 - **Compatibilidad.** Claves, memorias y sobres de la 0.8/0.8.1 se leen igual; un socio sin
   cifrar y sin pasos manda sobres idénticos a los de antes. Cambia a la vista: la pregunta
   del `si` y `buzon` dicen `cifrado` o `SIN cifrar` al lado del control, y hay un aviso por
@@ -1241,8 +1253,12 @@ cerrar la 0.8. Sin palabras ni funciones nuevas (siguen 36 y 48).
   la carpeta ve cuántos mensajes van, cuándo y de qué lado; en la PC propia nada va
   cifrado; no hay reenvío de un mensaje perdido ni arbitraje del orden por un tercero; un
   tope explícito de tamaño por sobre cifrado no se agregó (alcanza el de 8 KB por
-  mensaje); `buzon` valida la forma de un pendiente pero no su contrato completo; y nada
-  de esto se probó en una Windows de verdad ni con una nube real.
+  mensaje); `buzon` valida la forma de un pendiente pero no su contrato completo; `socio
+  cerrar` no le avisa al otro negocio (se entera si sigue esa conversación); con la
+  carpeta entera del programa restaurada a antes de cifrar, Mate vuelve a mandar sin
+  cifrar (no lo puede notar: el manual dice hacer `socio cifrar` antes de correr); con la
+  memoria del que recibe restaurada, un sobre viejo repuesto se toma por nuevo y vuelve a
+  pedir el `si`; y nada de esto se probó en una Windows de verdad ni con una nube real.
 *Mirada: dos negocios que no quieren que el que administra la carpeta lea sus pedidos · Esfuerzo: alto · Estado: hecha*
 
 ## Lo que se descartó

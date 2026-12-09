@@ -1506,6 +1506,7 @@ lo único de la clave que Mate muestra, y aparece al lado de cada mensaje que ll
 | `socio cifrar comprador.mate Proveedor` | (0.9) cambia una clave sin cifrar por una **cifrada** (pide un `si`, y hace falta la biblioteca de cifrado). Es un `socio renovar` que además cambia el modo: tu socio la tiene que aceptar de nuevo |
 | `socio quitar comprador.mate Proveedor` | saca la clave (pide un `si`): con ese socio no se manda ni se recibe más |
 | `socio carpeta comprador.mate Proveedor --carpeta=F:\Compartida` | (0.8.1) cambia **solo** dónde está la carpeta compartida. La clave queda igual y tu socio no tiene que hacer nada |
+| `socio cerrar comprador.mate Proveedor A-17` | (0.9) cierra **de tu lado** la conversación de ese pedido, que ya no va a seguir (pide un `si`; con `--todas`, todas las abiertas). No toca la clave. Está en [En qué anda cada pedido](#en-qué-anda-cada-pedido-buzon) |
 | `buzon comprador.mate` | muestra, sin tocar nada, lo que hay con cada socio: el número de control y si la clave es cifrada, la carpeta (y si se ve), lo que está por salir, lo que espera tu `si`, los números que faltan y (0.9) la huella del trato y en qué anda cada conversación |
 
 Si un programa tiene `usar socio Proveedor` y todavía no tiene la clave, **corre igual**:
@@ -1629,7 +1630,7 @@ Ese renglón está en el medio del archivo, debajo del título "El programa", y 
 donde figura el número del pedido. Los `enviar Pedir` del final son de las pruebas.
 
 Mientras un pedido espera una respuesta, el comprador también lo dice en cada corrida (`El
-pedido A-17 ya salió y espera la cotización del proveedor...`): si le contestaste `no` a la
+pedido A-17 ya está hecho y espera la cotización del proveedor...`): si le contestaste `no` a la
 cotización o al aviso de falla, el pedido sigue "esperando" y ese renglón te lo recuerda
 hasta que hables con el proveedor y lo pidas con otro número.
 
@@ -1654,7 +1655,8 @@ aguanta lo que hace una carpeta sincronizada:
   siguiente. Recién si sigue sin entenderse un día entero (del reloj de tu máquina) va a
   `rechazados`.
 - **Una copia en conflicto** (`... (conflicto de PC-JUAN).json`, `... (1).json`) o un
-  archivo que la sincronización revive es el mismo mensaje otra vez: se descarta sin ruido.
+  archivo que la sincronización revive es el mismo mensaje otra vez: no se entrega de nuevo
+  y se borra de la carpeta (desde la 0.9, con un renglón de aviso: antes era sin ruido).
   Cada mensaje lleva un número de orden firmado, y cada número se entrega una sola vez.
 - **Llegan desordenados**: se entregan igual. `buzon` muestra los números que faltan
   (`Faltan números de Proveedor: 14`): un mensaje perdido o borrado en el camino se nota.
@@ -1773,7 +1775,7 @@ clave cifrada **todo** lo que sale va cifrado y **solo** se entrega lo que llega
   comparar el número, comparen también eso**:
 
   ```
-  Número de control: 482 913 — clave CIFRADA
+  Número de control: 482 913 (clave CIFRADA)
   ```
 
 - Para pasar a cifrado con un socio que ya tenés: `socio cifrar comprador.mate Proveedor`.
@@ -1794,20 +1796,24 @@ PC:
 py -m pip install cryptography
 ```
 
-(Si en tu PC Mate corre con `python` en vez de `py`, es `python -m pip install
-cryptography`. Mate muestra la orden exacta para el Python con el que está corriendo.)
-Hace falta internet esa vez. Mate no la instala solo y no baja nada por su cuenta.
+(Si en tu PC no anda `py`, o Mate corre con otro Python, cada aviso de Mate trae un segundo
+renglón con el Python exacto con el que está corriendo, listo para pegar en PowerShell. Si
+la ruta tiene espacios, ese renglón empieza con `&`: en PowerShell hace falta, copialo
+entero.) Hace falta internet esa vez. Mate no la instala solo y no baja nada por su cuenta.
 
 Mate **no trae un cifrado propio** escrito a mano: usa el de esa biblioteca (ChaCha20-Poly1305,
 uno de los corrientes), y antes de usarla la prueba con un caso conocido. Si la biblioteca
-falta, está rota o no pasa esa prueba, es como si no estuviera.
+falta, está rota o no pasa esa prueba, es como si no estuviera. Mate dice cuál de las dos
+cosas pasa: `falta la biblioteca de cifrado` (se instala) o `la biblioteca de cifrado está
+instalada pero no sirve` (se actualiza, con `py -m pip install --upgrade cryptography`).
 
 **Mate nunca baja a "sin cifrar" por su cuenta.** Si la clave con un socio es cifrada y en
 esa PC falta la biblioteca:
 
 - con ese socio no manda ni entrega nada, y dice cómo instalarla;
 - lo que el programa le mande queda **anotado** en su memoria y sale, cifrado, cuando la
-  biblioteca esté;
+  biblioteca esté (cada corrida dice cuántos mensajes hay anotados sin salir, y `buzon`
+  también);
 - el resto del programa corre igual.
 
 Tampoco se baja con un descuido o una trampa: un mensaje sin cifrar de un socio de clave
@@ -1818,8 +1824,11 @@ una sin cifrar sola; y si el archivo de claves aparece con una clave sin cifrar 
 había una cifrada (una copia vieja restaurada), Mate no la usa hasta que lo resuelvas con
 `socio cifrar` o, a propósito, con `socio renovar --sin-cifrar`.
 
-**Si tu socio todavía tiene Mate 0.8:** no puede cargar una clave cifrada (le dice que la
-clave está mal escrita: "no cierra"), así que no hay forma de quedar a medias. Si igual le
+**Si tu socio todavía tiene Mate 0.8:** no puede cargar una clave cifrada, así que no hay
+forma de quedar a medias. Su Mate no dice "es cifrada" (no sabe qué es): con el archivo de
+invitación contesta `invitacion-mate.txt no es una invitación de Mate entera (o está
+dañada)`, y si se la dictan, `esa clave no cierra`. Las dos quieren decir lo mismo: tiene
+que actualizar Mate. Si igual le
 llegara un mensaje cifrado, su Mate lo rechaza diciendo `mate_buzon: 3`. Los dos tienen que
 tener la 0.9 y la biblioteca.
 
@@ -1871,9 +1880,16 @@ Lo que Mate hace con eso mientras el programa corre:
   en los dos lados.
 - **Tu `si` sigue mandando.** Mientras un mensaje del socio espera tu `si`, el programa no
   puede mandar el paso que le sigue. Si decís `no`, o tu agente falla al atenderlo, esa
-  conversación queda `rechazada` en los dos lados: para seguir hace falta otro pedido.
+  conversación queda `rechazada` en los dos lados: para seguir hace falta otro pedido. Vale
+  también para el **último** mensaje del trato: si tu socio le dice `no` a tu `Confirmado`,
+  tu lado pasa de "terminó" a "rechazado" cuando te llega su aviso.
 - **Si un mensaje llega antes que el anterior** (las carpetas sincronizadas no garantizan el
-  orden), no se rechaza: espera en la carpeta hasta que llegue el que falta.
+  orden), no se rechaza: espera en la carpeta hasta que llegue el que falta. Espera hasta
+  un día (del reloj de tu máquina); si el que falta no llegó, se rechaza con su motivo y a
+  tu socio le llega el aviso.
+- **Si se borra el archivo de un mensaje que esperaba tu `si`** (a mano, o un antivirus),
+  Mate no lo puede mostrar ni entregar: lo avisa, lo saca de la cuenta y esa conversación
+  queda rechazada de tu lado. Tu socio no se entera solo: avisale.
 
 `probar` no vigila el orden entre negocios (no lee ni escribe nada de socios): una prueba
 puede mandar una `Confirmacion` suelta.
@@ -1891,7 +1907,9 @@ Trato con Proveedor: vos hacés de comprador, 5 pasos, huella 7669-4348 (tu soci
 
 Cada mensaje lleva la huella de quien lo manda. Si no es la tuya, el mensaje se rechaza con
 las dos a la vista (`vos tenés la huella 7669-4348 y él manda 1203-5521`) y al socio le
-llega el aviso. **Comparen la huella por teléfono la primera vez**, junto con el número de
+llega el aviso. Si tu socio no manda **ninguna** huella, el motivo es otro y lo dice: `no
+manda la huella del trato`. Ahí los archivos pueden ser iguales: lo que pasa es que a su
+`usar socio` le falta el `como`, o que su Mate es anterior a la 0.9. **Comparen la huella por teléfono la primera vez**, junto con el número de
 control.
 
 #### En qué anda cada pedido: `buzon`
@@ -1905,11 +1923,12 @@ Socio Proveedor (control 482 913, CIFRADO):
   Trato: hacés de comprador; huella 7669-4348 (tu socio tiene que ver la misma).
   Lo último que mandó tu socio trae la misma.
   Conversaciones (por pedido):
-    - A-17: el socio contestó: Cotizacion entregada; te toca a vos (Confirmacion)
+    - A-17: el socio contestó: Cotizacion, ya con tu si; te toca a vos (Confirmacion)
     - A-18: enviado el 09/12: Pedido; ahora le toca a Proveedor
     - A-19: espera tu si: Cotizacion de Proveedor (se contesta al correr comprador.mate)
     - A-16: terminó (confirmado)
-    - A-15: rechazado: el dueño lo descartó
+    - A-15: rechazado: el dueño de tu socio dijo que no
+    (Una abierta que ya no va a seguir se cierra con:  python mate\mate.py socio cerrar comprador.mate Proveedor PEDIDO)
 ```
 
 Los estados son seis: **por salir** (anotado, todavía no está en la carpeta compartida),
@@ -1917,6 +1936,34 @@ Los estados son seis: **por salir** (anotado, todavía no está en la carpeta co
 no toca nada: se puede mirar en cualquier momento. Un pedido que queda en "enviado el..."
 muchos días es la señal de que el mensaje se perdió o de que el otro negocio no corrió su
 programa: Mate no lo reenvía solo.
+
+- Un rechazo dice de quién fue: `el dueño lo descartó` es tu propio `no`; `el dueño de tu
+  socio dijo que no` es el de él. Si el aviso de tu socio todavía espera tu `si`, el renglón
+  agrega que tu programa todavía no se enteró.
+- "terminó" quiere decir que se llegó a un final del trato. Si el último mensaje lo mandaste
+  vos, figura "por salir" hasta que sale de verdad, y pasa a "rechazado" (en los dos lados)
+  si tu socio avisa que no lo atendió.
+
+**Cerrar una conversación que no va a seguir.** Una cotización que decidiste no confirmar,
+un mensaje que se perdió, un socio que no contesta: esa conversación quedaría abierta para
+siempre. Se cierra de tu lado con:
+
+```
+python mate\mate.py socio cerrar comprador.mate Proveedor A-17
+```
+
+(`socio cerrar comprador.mate Proveedor A-17`; con `--todas` en vez del pedido, todas las
+abiertas con ese socio). Pide un `si`, no toca la clave y no corre el programa. La
+conversación queda **cerrada a mano**: de tu lado no sigue, y para retomar hace falta otro
+número de pedido. **Tu socio no se entera solo: avisale.** Si después él manda algo de esa
+conversación, Mate lo rechaza por fuera de orden y a él le llega el aviso; y si había un
+mensaje suyo esperando tu `si`, se descarta en la corrida siguiente y también le llega.
+
+Hay un tope: **250 conversaciones abiertas** empezadas por cada lado, con cada socio (y se
+recuerdan hasta 500 en total; de las cerradas se olvidan las más viejas). Al llegar al
+tope, el programa no puede empezar otro pedido y lo que tu socio empiece espera en la
+carpeta compartida; el aviso dice la orden para cerrar las que ya no van a seguir. Antes
+de la orden `socio cerrar` la única salida era `--olvidar` en los dos negocios.
 
 Un socio declarado sin `como` (o un trato sin pasos) anda como en la 0.8: `buzon` dice
 `Sin pasos declarados` y no sigue las conversaciones.
@@ -1934,12 +1981,24 @@ Dicho sin vueltas, para que nadie confíe de más:
   lado, a qué hora y de qué tamaño aproximado (se rellenan a escalones de 4 KB, así que un
   pedido y una cotización pesan lo mismo, pero uno muy largo se nota). No ve el tipo de
   mensaje, los campos ni la huella del trato.
+- **Con un socio sin cifrar, la huella del trato y el papel van a la vista.** Si el trato
+  tiene pasos y la clave es sin cifrar, cada mensaje lleva en claro la huella y el papel
+  (comprador, proveedor), además del mensaje. La huella es la misma para todos los que usan
+  el mismo `trato.mate`: quien vea dos carpetas compartidas sabe que esos pares trabajan con
+  el mismo acuerdo.
 - **Quien puede escribir en la carpeta** sigue pudiendo borrar, demorar y desordenar
   mensajes. No puede leerlos, cambiarlos ni inventarlos. Un mensaje borrado no se reenvía.
 - **En tu PC nada va cifrado.** La clave está en `programa.socios.json`, y lo que tu agente
   guarda está en su memoria, a la vista. Los mensajes que esperan tu `si` y los rechazados
   sí quedan guardados cifrados, pero con la clave al lado. El cifrado protege lo que cruza
   entre negocios, no tu máquina: si alguien entra a tu PC, lee todo.
+- **Los rechazados cifrados no se leen con el Bloc de notas.** En `rechazados` queda el
+  archivo cifrado y, al lado, su motivo en un `.txt` (eso sí se lee). Y cuando renovás la
+  clave, los rechazados y los pendientes de la clave anterior ya no los abre nadie.
+- **La IA de tu agente recibe el texto descifrado.** Si un agente que recibe mensajes de un
+  socio usa `consultar_ia`, lo que le pase sale de tu PC hacia el servicio de IA, en claro
+  para ese servicio. El cifrado es entre los dos negocios, nada más (y `verificar` avisa
+  cuando un agente así consulta a la IA).
 - **Si la clave se filtra, se lee todo lo anterior.** Quien copie la clave (la invitación,
   el pendrive, el archivo `.socios.json`) y haya guardado los archivos de la carpeta
   compartida puede descifrar todos los mensajes viejos de esa clave. No hay "secreto hacia
@@ -1956,7 +2015,15 @@ Dicho sin vueltas, para que nadie confíe de más:
   distintas del mismo pedido: se arregla hablando y con un pedido nuevo.
 - **Una copia vieja de la memoria** hace repetir números de mensaje. Con cifrado eso no
   expone nada (cada mensaje lleva además un dato al azar), pero el socio puede rechazar el
-  repetido. Como en la 0.8: ante la duda, renovar la clave.
+  repetido. Y del lado que recibe: con la memoria vieja, alguien que guardó archivos de la
+  carpeta compartida puede volver a dejar un mensaje ya entregado, y Mate lo toma por nuevo
+  (te vuelve a pedir el `si`: no lo des dos veces). Como en la 0.8: ante la duda, renovar
+  la clave.
+- **Si restaurás una copia vieja de la carpeta entera del programa** (de antes de pasar a
+  cifrado: las claves y la memoria juntas), Mate no tiene cómo saber que con ese socio ya
+  se cifraba: manda firmado y sin cifrar, con el aviso de rutina. Tu socio lo rechaza, pero
+  el texto ya quedó a la vista en la carpeta compartida. Después de restaurar una copia
+  vieja, hacé `socio cifrar` antes de correr el programa.
 - **`--olvidar`** olvida también en qué andaba cada conversación de tu lado; el otro negocio
   no se entera.
 - **Sin probar en una Windows de verdad ni con una nube real**, igual que el resto de los
@@ -4004,6 +4071,7 @@ sin abrir conexiones de red.
 | `contrato conversacion` con `entre` y `pasos` en el archivo del trato, y `usar socio Proveedor como proveedor`: el orden de la conversación se controla al cargar y se vigila al mandar y al recibir | [El trato, con pasos](#el-trato-con-pasos) |
 | La **huella del trato** (8 cifras): viaja en cada mensaje, y la muestran `verificar` y `buzon`. Si los dos negocios tienen el trato distinto, se nota en el primer mensaje | [La huella del trato](#la-huella-del-trato) |
 | `buzon` muestra en qué anda cada conversación: por salir, enviado, espera tu `si`, el socio contestó, terminó o rechazado | [En qué anda cada pedido](#en-qué-anda-cada-pedido-buzon) |
+| `socio cerrar comprador.mate Proveedor A-17` cierra de tu lado una conversación que ya no va a seguir (un mensaje perdido, una cotización que nadie confirmó) | [En qué anda cada pedido](#en-qué-anda-cada-pedido-buzon) |
 | El ejemplo 14 y `nuevo socio` traen el trato con pasos, y el ensayo va cifrado si está la biblioteca | [Dos negocios que se hablan](#dos-negocios-que-se-hablan-los-socios) |
 
 **Lo de la 0.8 se sigue leyendo**: las claves, las memorias y los mensajes firmados de la
@@ -4364,7 +4432,9 @@ antes, y un programa sin frenos no crea ningún archivo nuevo. `propuestas` y `p
   de qué lado y cuándo (ver
   [Lo que el cifrado no hace](#lo-que-el-cifrado-no-hace)). El orden de la conversación
   (0.9) lo vigila cada negocio con su copia del trato: no hay un tercero que lo arbitre, y
-  un mensaje perdido no se reenvía. La clave es una sola por par de negocios (no sirve de prueba ante un
+  un mensaje perdido no se reenvía. Hay un tope de 250 conversaciones abiertas empezadas
+  por cada lado con cada socio; las que no van a seguir no se cierran solas: se cierran con
+  `socio cerrar`, y el otro negocio no se entera solo. La clave es una sola por par de negocios (no sirve de prueba ante un
   tercero), nada se entrega sin un `si` (no hay entrega automática), son dos negocios por
   carpeta, y no hay `preguntar` entre negocios. **No se probó en una Windows de verdad**
   (los permisos del archivo de la clave, tipear la clave sin que se vea) **ni con un

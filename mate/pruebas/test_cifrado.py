@@ -995,7 +995,7 @@ def test_renovar_a_cifrada_con_sobres_firmados_viejos_en_viaje(biblioteca, tmp_p
     nueva = mate.leer_socios(str(comprador / "comprador.mate"))[0]["Proveedor"]
     assert nueva["cifrado"] is True and nueva["clave"] not in salida + err
     control = mate.control_de_socio(nueva["clave"])
-    assert f"Número de control: {control} — clave CIFRADA" in salida
+    assert f"Número de control: {control} (clave CIFRADA)" in salida
     # El proveedor todavía tiene la clave vieja: lo viejo SÍ se lo entregan (es de su clave).
     # Lo saca de en medio el comprador... que ya no lo puede firmar. Acá: el proveedor
     # acepta primero, y ahí lo viejo deja de valer.
@@ -1003,7 +1003,7 @@ def test_renovar_a_cifrada_con_sobres_firmados_viejos_en_viaje(biblioteca, tmp_p
                                 "proveedor.mate", "Cliente", f"--invitacion={pen}",
                                 respuestas=["si"])
     assert codigo == 0, err
-    assert f"Número de control: {control} — clave CIFRADA" in salida  # los dos ven lo mismo
+    assert f"Número de control: {control} (clave CIFRADA)" in salida  # los dos ven lo mismo
     assert mate.leer_socios(str(proveedor / "proveedor.mate"))[0]["Cliente"]["cifrado"] is True
     codigo, salida, err = correr(capsys, monkeypatch, proveedor, "si")
     assert "¿Lo entrego?" not in salida and "1 mensaje firmado con otra clave" in err
@@ -1128,7 +1128,7 @@ def test_socio_invitar_sin_biblioteca_genera_sin_cifrar_y_lo_dice(sin_biblioteca
     ficha = mate.leer_socios(str(comprador / "comprador.mate"))[0]["Proveedor"]
     assert "cifrado" not in ficha and not mate.es_clave_cifrada(ficha["clave"])
     control = mate.control_de_socio(ficha["clave"])
-    assert f"Número de control: {control} — clave SIN CIFRAR" in salida
+    assert f"Número de control: {control} (clave SIN CIFRAR)" in salida
     assert "OJO: la clave salió SIN CIFRAR porque en esta PC falta la biblioteca" in salida
     assert "py -m pip install cryptography" in salida
     assert "socio cifrar comprador.mate Proveedor" in salida
@@ -1151,8 +1151,8 @@ def test_socio_invitar_con_biblioteca_genera_cifrada_y_aceptar_detecta_el_modo(
     clave = ficha["clave"]
     assert ficha["cifrado"] is True and clave not in salida + err
     control = mate.control_de_socio(clave)
-    assert f"Número de control: {control} — clave CIFRADA. Tu socio necesita Mate 0.9" in salida
-    assert f"Él tiene que ver {control} — clave CIFRADA en su pantalla" in salida
+    assert f"Número de control: {control} (clave CIFRADA). Tu socio necesita Mate 0.9" in salida
+    assert f"Él tiene que ver {control} (clave CIFRADA) en su pantalla" in salida
     assert "los mensajes viajan CIFRADOS" in salida and "NO cifrados" not in salida
     # La invitación tiene el formato de siempre; la 0.8.1 no la carga porque la clave
     # "no cierra" con su control.
@@ -1165,7 +1165,7 @@ def test_socio_invitar_con_biblioteca_genera_cifrada_y_aceptar_detecta_el_modo(
                                     "proveedor.mate", "Cliente", carpeta,
                                     f"--invitacion={pen}")
         assert codigo == 0, err
-        assert f"Número de control: {control} — clave CIFRADA" in salida
+        assert f"Número de control: {control} (clave CIFRADA)" in salida
         assert "OJO: en ESTA PC falta la biblioteca de cifrado" in salida
         assert "py -m pip install cryptography" in salida
     suya = mate.leer_socios(str(proveedor / "proveedor.mate"))[0]["Cliente"]
@@ -1179,7 +1179,7 @@ def test_socio_invitar_con_biblioteca_genera_cifrada_y_aceptar_detecta_el_modo(
          "--dictar"], mostrado.append, mostrado.append,
         oculto=lambda _: mate.clave_en_grupos(CLAVE)) == 0
     assert mate.leer_socios(str(otro / "otro.mate"))[0]["Cliente"]["cifrado"] is True
-    assert any("735 884 — clave CIFRADA" in r for r in mostrado)
+    assert any("735 884 (clave CIFRADA)" in r for r in mostrado)
 
 
 def test_aceptar_una_clave_sin_cifrar_sobre_un_socio_cifrado_no_pasa_sin_pedirlo(
@@ -1208,7 +1208,7 @@ def test_aceptar_una_clave_sin_cifrar_sobre_un_socio_cifrado_no_pasa_sin_pedirlo
                                 respuestas=["si", "si"])
     assert codigo == 0, err
     assert "OJO: con esta clave los mensajes con Cliente dejan de ir cifrados" in salida
-    assert f"{mate.control_de_socio(sin_cifrar)} — clave SIN CIFRAR" in salida
+    assert f"{mate.control_de_socio(sin_cifrar)} (clave SIN CIFRAR)" in salida
     ficha = mate.leer_socios(str(proveedor / "proveedor.mate"))[0]["Cliente"]
     assert ficha["clave"] == sin_cifrar and ficha["sin_cifrar_a_pedido"] is True
     # Dictada, igual: frena.
@@ -1342,7 +1342,10 @@ def test_una_biblioteca_que_no_pasa_el_caso_conocido_cuenta_como_rota(biblioteca
     monkeypatch.setattr(mate, "_CIFRADO_PROBADO", {})
     monkeypatch.setattr(mate, "_vector_de_cifrado", lambda clase: False)
     assert mate.estado_del_cifrado() == ("rota", None) and mate.biblioteca_de_cifrado() is None
-    assert "está instalada pero no sirve" in mate.como_instalar_cifrado()
+    # (qué pasa y cómo se arregla van aparte: nunca "falta" y "está instalada" a la vez)
+    assert mate.que_pasa_con_el_cifrado() == "la biblioteca de cifrado está instalada pero no sirve"
+    assert mate.como_instalar_cifrado().startswith("Actualizala con:")
+    assert "falta" not in mate.que_pasa_con_el_cifrado() + mate.como_instalar_cifrado()
     assert "py -m pip install --upgrade cryptography" in mate.como_instalar_cifrado()
     with pytest.raises(mate.SinBiblioteca):
         mate.cifrar_sobre(INTERIOR_FIJO, CLAVE, QUIEN_FIJO)
@@ -1361,7 +1364,7 @@ def test_nuevo_socio_sin_biblioteca_arma_el_ensayo_firmado_y_lo_dice(sin_bibliot
     impreso, (comprador, proveedor, compartida) = _ensayo(tmp_path, capsys, monkeypatch)
     assert "La clave es SIN CIFRAR: en esta PC falta la biblioteca de cifrado" in impreso
     assert "py -m pip install cryptography" in impreso
-    assert "viajan firmados pero NO cifrados" in impreso and "El ensayo anda igual" in impreso
+    assert "viajan firmados pero NO cifrados" in impreso and "El ensayo anda\nigual." in impreso
     assert "(queda firmado en la carpeta compartida)" in impreso
     codigo, salida, err = orden(capsys, monkeypatch, comprador, "correr", "comprador.mate")
     (pedido,) = sobres(compartida / "de-a")
@@ -1719,7 +1722,8 @@ def test_el_no_del_dueno_y_la_falla_del_agente_cierran_la_conversacion_en_los_do
     # de su propio si; y la Cotizacion del P-2 espera el si.
     codigo, salida, err = correr(capsys, monkeypatch, comprador)
     assert en_que_anda(comprador, "P-1") == "rechazado"
-    assert charla(comprador, "P-1")["motivo"] == "el dueño lo descartó"
+    # (del lado que mandó se dice de quién fue el no: no se lee como si fuera propio)
+    assert charla(comprador, "P-1")["motivo"] == "el dueño de tu socio dijo que no"
     assert en_que_anda(comprador, "P-2") == "abierta: cotizado"
     # Sobre una conversación rechazada no se puede seguir, ni de un lado ni del otro.
     codigo, salida, err = correr(capsys, monkeypatch, comprador, "si", "si",
@@ -1829,8 +1833,16 @@ def test_tratos_distintos_se_notan_en_el_primer_mensaje_y_el_aviso_llega(
     # Un sobre sin huella de trato (de un programa sin pasos) tampoco pasa.
     dejar(compartida, del_otro(5, cotizacion("P-7"), "B", "proveedor", trato=None))
     codigo, salida, err = correr(capsys, monkeypatch, comprador, "si")
-    assert any(f"vos tenés la huella {mia} y él manda ninguna" in m
-               for m in rechazados(comprador).values())
+    # (y no se dice "trato distinto": los archivos pueden ser iguales; falta el 'como')
+    motivos = list(rechazados(comprador).values())
+    assert any("tu socio Proveedor no manda la huella del trato" in m
+               and "le falta el 'como comprador', o su Mate es anterior a la 0.9" in m
+               for m in motivos)
+    assert not any("él manda ninguna" in m for m in motivos)
+    assert charla(comprador, "P-7")["motivo"].startswith("tu socio no manda la huella")
+    aviso = mate.sobre_de_socio(ficha_de("B"), sobres(compartida / "de-a")[-1])[1]
+    assert (aviso["clase"], aviso["motivo"]) == ("falla", "sin_trato")
+    assert "le falta el 'como papel'" in mate.MOTIVOS_DE_SOCIO["sin_trato"]
 
 
 def test_si_los_dos_dicen_ser_el_mismo_papel_se_dice_asi(biblioteca, tmp_path, capsys,
@@ -1963,9 +1975,9 @@ def test_buzon_muestra_la_huella_y_cada_estado_de_las_conversaciones(
     visto = buzon(comprador)
     assert "Socio Proveedor (control 735 884, CIFRADO):" in visto
     assert f"Trato: hacés de comprador; huella {corta}" in visto
-    assert ("- A-1: el socio contestó: Cotizacion entregada; te toca a vos (Confirmacion)"
+    assert ("- A-1: el socio contestó: Cotizacion, ya con tu si; te toca a vos (Confirmacion)"
             in visto)
-    assert "- A-2: rechazado: el dueño lo descartó" in visto
+    assert "- A-2: rechazado: el dueño de tu socio dijo que no" in visto
     assert "- A-3: espera tu si: Cotizacion de Proveedor (se contesta al correr comprador.mate)" in visto
     assert re.search(r"- A-4: enviado el \d\d/\d\d: Pedido; ahora le toca a Proveedor", visto)
     assert "- A-5: por salir: Pedido (la carpeta compartida no se ve)" in visto
@@ -2072,3 +2084,546 @@ def test_las_pruebas_no_usan_nombres_de_archivo_raros():
     assert nombres
     for nombre in nombres:
         assert not re.search(r'[\x00-\x1f<>:|?*]', re.sub(r"\{[^}]*\}", "", nombre)), nombre
+
+
+# ── 9. las correcciones de la revisión de la 0.9 ──
+def _hasta_la_confirmacion(capsys, monkeypatch, comprador, proveedor):
+    """P-1 pedido, cotizado y confirmado por el comprador: falta que el proveedor entregue
+    la Confirmacion (con eso manda Confirmado, el ÚLTIMO mensaje del trato)."""
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    correr(capsys, monkeypatch, proveedor, "si")
+    correr(capsys, monkeypatch, comprador, "si", renglones="")
+    correr(capsys, monkeypatch, comprador, renglones='enviar Confirmar { pedido: "P-1" } a Compras\n')
+    con_renglones(comprador, "")
+
+
+def _buzon(capsys, monkeypatch, carpeta):
+    codigo, salida, err = orden(capsys, monkeypatch, carpeta, "buzon", f"{carpeta.name}.mate")
+    assert codigo == 0
+    return salida
+
+
+def test_si_el_socio_rechaza_el_ultimo_mensaje_del_trato_no_queda_en_termino(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    """El último mensaje del trato lo manda el proveedor (Confirmado). Si el dueño del
+    comprador le dice que no, la conversación queda rechazada EN LOS DOS LADOS: el
+    proveedor no se queda con un "terminó (confirmado)" que no fue."""
+    comprador, proveedor, compartida = par(tmp_path)
+    _hasta_la_confirmacion(capsys, monkeypatch, comprador, proveedor)
+    correr(capsys, monkeypatch, proveedor, "si")
+    assert en_que_anda(proveedor, "P-1") == "terminó"
+    assert "- P-1: terminó (confirmado)" in _buzon(capsys, monkeypatch, proveedor)
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, "no")
+    assert en_que_anda(comprador, "P-1") == "rechazado"
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor)
+    assert "tu socio Cliente avisa que no atendió Confirmado: el dueño lo descartó" in err
+    assert en_que_anda(proveedor, "P-1") == "rechazado"
+    assert charla(proveedor, "P-1")["motivo"] == "el dueño de tu socio dijo que no"
+    visto = _buzon(capsys, monkeypatch, proveedor)
+    assert "- P-1: rechazado: el dueño de tu socio dijo que no" in visto
+    assert "terminó (confirmado)" not in visto
+    assert "- P-1: rechazado: el dueño lo descartó" in _buzon(capsys, monkeypatch, comprador)
+
+
+def test_una_conversacion_que_termino_bien_no_la_reabre_un_aviso_de_otro_mensaje(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    """Solo cambia de "terminó" a "rechazado" la que terminó con ESE mensaje mío: un aviso
+    (autenticado) por la Cotizacion, que ya quedó atrás, no toca la conversación."""
+    comprador, proveedor, compartida = par(tmp_path)
+    _hasta_la_confirmacion(capsys, monkeypatch, comprador, proveedor)
+    correr(capsys, monkeypatch, proveedor, "si")
+    correr(capsys, monkeypatch, comprador, "si")
+    assert en_que_anda(comprador, "P-1") == en_que_anda(proveedor, "P-1") == "terminó"
+    ids = de_socio(proveedor)["ids"]
+    de_la_cotizacion = next(i for i in ids if i != charla(proveedor, "P-1")["mio"])
+    dejar(compartida, del_otro(7, cotizacion(), "A", "comprador", clase="falla",
+                               motivo="descartado", en_respuesta_a=de_la_cotizacion))
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor)
+    assert "avisa que no atendió Cotizacion" in err
+    assert en_que_anda(proveedor, "P-1") == "terminó"
+
+
+def test_buzon_no_da_por_terminado_lo_que_todavia_no_salio_ni_calla_un_aviso_pendiente(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    trato = mate.Trato.del_programa(mate.analizar(TRATO))
+    est = {"charlas": {
+        "Z-1": {"estado": "confirmado", "ultimo": "Confirmado", "de": "yo", "inicio": "socio",
+                "cuando": "01/02", "numero": 3, "mio": "x", "cierre": "terminó"},
+        "Z-2": {"estado": "confirmado", "ultimo": "Confirmado", "de": "yo", "inicio": "socio",
+                "cuando": "01/02", "numero": 2, "mio": "y", "cierre": "terminó"},
+        "Z-3": {"estado": "cotizado", "ultimo": "Cotizacion", "de": "socio", "inicio": "yo",
+                "cuando": "01/02", "numero": 1}}}
+    renglones = mate.renglones_de_charlas("Cliente", est, trato, "proveedor.mate", False, {3})
+    assert "      - Z-1: por salir: Confirmado (la carpeta compartida no se ve)" in renglones
+    assert "      - Z-2: terminó (confirmado)" in renglones
+    # (un mensaje masculino no queda "entregada")
+    assert ("      - Z-3: el socio contestó: Cotizacion, ya con tu si; te toca a vos "
+            "(Confirmacion)") in renglones
+    assert not any("entregada" in r for r in renglones)
+    # El aviso de que el proveedor dijo que no espera el si del comprador: 'buzon' lo dice.
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    correr(capsys, monkeypatch, proveedor, "no")
+    correr(capsys, monkeypatch, comprador, "despues", renglones="")
+    visto = _buzon(capsys, monkeypatch, comprador)
+    assert "Esperan tu si: 1 mensaje" in visto
+    assert ("- P-1: rechazado: el dueño de tu socio dijo que no (el aviso de Proveedor espera "
+            "tu si: tu programa todavía no se enteró)") in visto
+    correr(capsys, monkeypatch, comprador, "si")
+    visto = _buzon(capsys, monkeypatch, comprador)
+    assert "- P-1: rechazado: el dueño de tu socio dijo que no" in visto
+    assert "todavía no se enteró" not in visto
+
+
+def _cerrar(capsys, monkeypatch, carpeta, socio, *resto, respuestas=("si",)):
+    return orden(capsys, monkeypatch, carpeta, "socio", "cerrar", f"{carpeta.name}.mate",
+                 socio, *resto, respuestas=list(respuestas))
+
+
+def test_socio_cerrar_cierra_de_mi_lado_una_conversacion_que_no_va_a_seguir(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    """Una cotización que el comprador decide no confirmar (el trato no tiene paso para
+    decir que no), o un mensaje perdido, ya no queda abierta para siempre."""
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1") + pedir("P-2"))
+    con_renglones(comprador, "")
+    visto = _buzon(capsys, monkeypatch, comprador)
+    assert "se cierra con:  python3" in visto and "socio cerrar comprador.mate Proveedor PEDIDO)" in visto
+    # Sin pedido, con uno que no existe, o sin el si: no cierra nada, y dice qué hay.
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor")
+    assert codigo == 2 and "lleva el pedido de la conversación" in err and "--todas" in err
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor", "P-9")
+    assert codigo == 1 and "Las abiertas son: P-1, P-2" in err and "No cerré nada" in err
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor", "P-1",
+                                  respuestas=["no"])
+    assert codigo == 1 and "no cerré nada" in err and "Tu socio NO se entera solo" in salida
+    assert en_que_anda(comprador, "P-1") == "abierta: pedido"
+    antes = memoria(comprador)
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor", "p-1")
+    assert codigo == 0 and err == "" and "Listo: cerré 1 conversación con Proveedor" in salida
+    assert en_que_anda(comprador, "P-1") == "cerrada"
+    assert en_que_anda(comprador, "P-2") == "abierta: pedido"
+    # (lo demás de la memoria queda como estaba: los agentes, la cuenta de los sobres)
+    despues = memoria(comprador)
+    assert despues["agentes"] == antes["agentes"]
+    for clave in ("enviado", "huella", "ids", "vistos", "por_salir"):
+        assert de_socio(comprador)[clave] == antes["correo"]["socios"]["Proveedor"][clave]
+    assert not (comprador / "comprador.memoria.candado").exists()
+    assert re.search(r"- P-1: cerrada a mano el \d\d/\d\d con 'socio cerrar' \(estaba en 'pedido'\)",
+                     _buzon(capsys, monkeypatch, comprador))
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor", "P-1")
+    assert codigo == 1 and "ya estaba cerrada" in err
+    # De mi lado no sigue: el mismo pedido no se puede mandar de nuevo.
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    assert codigo == 1 and "el pedido P-1 se cerró a mano (con 'socio cerrar')" in err
+    con_renglones(comprador, "")
+    # El proveedor no se enteró: cotiza los dos. La de P-1 se rechaza por fuera de orden
+    # y a él le llega el aviso: su lado también queda cerrado (rechazado).
+    correr(capsys, monkeypatch, proveedor, "si", "si")
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, "si")
+    assert "P-1 se cerró a mano" in "".join(rechazados(comprador).values())
+    assert en_que_anda(comprador, "P-1") == "cerrada"
+    assert en_que_anda(comprador, "P-2") == "abierta: cotizado"
+    correr(capsys, monkeypatch, proveedor)
+    assert en_que_anda(proveedor, "P-1") == "rechazado"
+    assert charla(proveedor, "P-1")["motivo"].startswith("tu socio lo rechazó: para él no era")
+
+
+def test_socio_cerrar_con_un_mensaje_esperando_el_si_lo_descarta_y_el_socio_se_entera(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    correr(capsys, monkeypatch, proveedor, "si")
+    correr(capsys, monkeypatch, comprador, "despues", renglones="")
+    assert charla(comprador, "P-1")["espera"] == 1
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor", "--todas")
+    assert codigo == 0, err
+    assert "1 mensaje de Proveedor que esperaba tu si se descarta en la próxima corrida" in salida
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, "si")
+    assert "¿Lo entrego?" not in salida and "se cerró mientras tanto: no se entrega" in err
+    assert de_socio(comprador)["traidos"] == []
+    assert estado_de(comprador, "Compras", "vistos") == ["pido P-1"]
+    assert "Esperan tu si: ninguno." in _buzon(capsys, monkeypatch, comprador)
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor)
+    assert "tu socio Cliente avisa que no atendió Cotizacion: el dueño lo descartó" in err
+    assert en_que_anda(proveedor, "P-1") == "rechazado"
+    # Sin trato con pasos no hay nada que cerrar; y --todas sin abiertas, tampoco.
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor", "--todas")
+    assert codigo == 1 and "no hay ninguna conversación abierta con Proveedor" in err
+    suelto = negocio(tmp_path, "suelto", 'mensaje Dato { n: numero }\nusar socio Otro acepta Dato\n',
+                     "Otro", "A", trato=None)
+    codigo, salida, err = _cerrar(capsys, monkeypatch, suelto, "Otro", "X-1")
+    assert codigo == 1 and "Mate no sigue las conversaciones" in err
+
+
+def test_el_tope_de_conversaciones_abiertas_dice_como_cerrarlas_y_se_destraba(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    """250 cotizaciones nunca confirmadas: antes no se podía pedir nada más (salvo con
+    --olvidar en los dos negocios). Ahora el error dice la orden, y la orden destraba."""
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-0"))
+    archivo = comprador / "comprador.memoria.json"
+    datos = json.loads(archivo.read_text(encoding="utf-8-sig"))
+    charlas = datos["correo"]["socios"]["Proveedor"]["charlas"]
+    for n in range(1, mate.MAX_CHARLAS_ABIERTAS):
+        charlas[f"V-{n}"] = {"estado": "cotizado", "ultimo": "Cotizacion", "de": "socio",
+                             "inicio": "yo", "cuando": "01/01"}
+    archivo.write_text(json.dumps(datos), encoding="utf-8")
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones=pedir("P-251"))
+    assert codigo == 1 and "ya hay 250 conversaciones abiertas empezadas por vos" in err
+    assert "socio cerrar comprador.mate Proveedor PEDIDO" in err and "--todas" in err
+    assert "hay que terminar alguna antes" not in err
+    visto = _buzon(capsys, monkeypatch, comprador)
+    assert "Hay 250 abiertas, y el tope es 250 empezadas por cada lado" in visto
+    codigo, salida, err = _cerrar(capsys, monkeypatch, comprador, "Proveedor", "V-1", "V-2")
+    assert codigo == 0 and "cerré 2 conversaciones" in salida
+    codigo, salida, err = correr(capsys, monkeypatch, comprador)
+    assert codigo == 0 and en_que_anda(comprador, "P-251") == "abierta: pedido"
+    # Del lado que recibe: el pedido de más espera en la compartida, y el aviso dice qué hacer.
+    archivo = proveedor / "proveedor.memoria.json"
+    correr(capsys, monkeypatch, proveedor, "despues", "despues")
+    datos = json.loads(archivo.read_text(encoding="utf-8-sig"))
+    charlas = datos["correo"]["socios"]["Cliente"]["charlas"]
+    for n in range(mate.MAX_CHARLAS_ABIERTAS):
+        charlas[f"W-{n}"] = {"estado": "cotizado", "ultimo": "Cotizacion", "de": "yo",
+                             "inicio": "socio", "cuando": "01/01"}
+    archivo.write_text(json.dumps(datos), encoding="utf-8")
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-300"))
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor, "despues", "despues")
+    assert "ya hay 250 conversaciones abiertas empezadas por Cliente, que es el tope" in err
+    assert "socio cerrar proveedor.mate Cliente PEDIDO" in err
+    assert len(sobres(compartida / "de-a")) == 1 and rechazados(proveedor) == {}
+    assert "250 conversaciones abiertas" in (RAIZ / "README.md").read_text(encoding="utf-8")
+
+
+def test_la_orden_para_instalar_se_puede_pegar_en_powershell(monkeypatch):
+    """En PowerShell un renglón que empieza con un texto entre comillas no es un comando:
+    da "Unexpected token '-m'". La ruta va pelada si se puede, y si no con & adelante."""
+    assert mate.con_este_python(r"C:\Python312\python.exe", True) == r"C:\Python312\python.exe"
+    assert mate.con_este_python(r"C:\Users\Juan Pérez\AppData\python.exe", True) \
+        == r"& 'C:\Users\Juan Pérez\AppData\python.exe'"
+    assert mate.con_este_python(r"C:\Users\O'Brien y Cía\python.exe", True) \
+        == r"& 'C:\Users\O''Brien y Cía\python.exe'"
+    assert mate.con_este_python("/opt/mi python/bin/python3", False) == "'/opt/mi python/bin/python3'"
+    assert mate.con_este_python("/usr/bin/python3", False) == "/usr/bin/python3"
+    monkeypatch.setattr(mate, "biblioteca_de_cifrado", lambda: None)
+    monkeypatch.setattr(mate, "estado_del_cifrado", lambda: ("falta", None))
+    monkeypatch.setattr(sys, "executable", r"C:\Program Files\Python312\python.exe")
+    monkeypatch.setattr(mate, "con_este_python",
+                        lambda p=None, w=None, de_verdad=mate.con_este_python: de_verdad(p, True))
+    corta, larga = mate.ordenes_para_instalar_cifrado()
+    assert corta == "py -m pip install cryptography"
+    assert larga == r"& 'C:\Program Files\Python312\python.exe' -m pip install cryptography"
+    dicho = mate.como_instalar_cifrado()
+    assert dicho.startswith("Instalala con:  py -m pip install cryptography")
+    assert larga in dicho and '"' not in dicho
+
+
+def test_nuevo_socio_sin_biblioteca_da_las_ordenes_en_renglones_aparte_y_cortos(
+        sin_biblioteca, tmp_path, capsys, monkeypatch):
+    impreso, _ = _ensayo(tmp_path, capsys, monkeypatch)
+    arriba = impreso.split("Los pasos que siguen")[0].splitlines()
+    assert "    py -m pip install cryptography" in arriba
+    assert any(r.startswith("    ") and r.endswith(" -m pip install cryptography") and "py -m" not in r
+               for r in arriba)
+    assert max(len(r) for r in arriba if "tmp" not in r and "python" not in r) <= 92
+    assert "—" not in impreso
+
+
+def test_una_biblioteca_rota_no_ensucia_la_pantalla_y_no_se_dice_que_falta(tmp_path):
+    """Una biblioteca a medio instalar puede escribir por su cuenta en la salida de errores
+    (el pánico de su parte compilada) cada vez que se la intenta cargar. No llega a la
+    pantalla, y el aviso dice una sola cosa: está y no sirve (no "falta")."""
+    tapa = tmp_path / "tapa"
+    (tapa / "cryptography").mkdir(parents=True)
+    (tapa / "cryptography" / "__init__.py").write_text(
+        "import os, sys\n"
+        "os.write(2, b\"thread '<unnamed>' panicked at RUIDO-DE-RUST\\n\")\n"
+        "sys.stderr.write('RUIDO-DE-PYTHON\\n')\n"
+        "raise BaseException('pánico')\n", encoding="utf-8")
+    programa = (f"import sys; sys.path.insert(0, {str(tapa)!r}); "
+                f"sys.path.insert(1, {str(RAIZ)!r}); import mate; "
+                "print(mate.estado_del_cifrado()[0], mate.estado_del_cifrado()[0]); "
+                "print(mate.que_pasa_con_el_cifrado()); print(mate.como_instalar_cifrado()); "
+                "sys.stderr.write('lo de Mate sigue saliendo\\n')")
+    corrida = subprocess.run([sys.executable, "-c", programa], capture_output=True,
+                             text=True, timeout=120, encoding="utf-8")
+    assert corrida.stdout.splitlines()[:2] == [
+        "rota rota", "la biblioteca de cifrado está instalada pero no sirve"]
+    assert "Actualizala con:  py -m pip install --upgrade cryptography" in corrida.stdout
+    assert "falta" not in corrida.stdout
+    assert corrida.stderr == "lo de Mate sigue saliendo\n"
+
+
+def test_sin_biblioteca_cada_corrida_dice_cuantos_quedaron_sin_salir(biblioteca, tmp_path,
+                                                                    capsys, monkeypatch):
+    comprador, proveedor, compartida = par(tmp_path)
+    monkeypatch.setattr(mate, "biblioteca_de_cifrado", lambda: None)
+    monkeypatch.setattr(mate, "estado_del_cifrado", lambda: ("rota", None))
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    assert "la clave con Proveedor es CIFRADA y en esta PC la biblioteca de cifrado está " \
+           "instalada pero no sirve. Actualizala con:  py -m pip install --upgrade" in err
+    assert "falta la biblioteca" not in err
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones="")
+    assert "Ya hay 1 mensaje para Proveedor anotado que NO salió" in err
+    assert sobres(compartida / "de-a") == []
+    visto = _buzon(capsys, monkeypatch, comprador)
+    assert "en esta PC la biblioteca de cifrado está instalada pero no sirve: no se manda" in visto
+
+
+def test_el_ejemplo_14_no_dice_que_el_pedido_salio_si_no_salio(tmp_path, capsys, monkeypatch):
+    fuente = (RAIZ / "ejemplos" / "14_comprador.mate").read_text(encoding="utf-8")
+    assert "ya salió y espera" not in fuente
+    assert "ya está hecho y espera la cotización del proveedor (si más arriba Mate avisa" in fuente
+
+
+def test_un_sobre_repetido_no_se_entrega_de_nuevo_y_se_dice(biblioteca, tmp_path, capsys,
+                                                            monkeypatch):
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    (archivo,) = (compartida / "de-a").iterdir()
+    copia = archivo.read_bytes()
+    correr(capsys, monkeypatch, proveedor, "si")
+    assert estado_de(proveedor, "Ventas", "anotados") == ["P-1"]
+    archivo.write_bytes(copia)
+    (compartida / "de-a" / "00000001-copia.json").write_bytes(copia)
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor, "si")
+    assert "había 2 archivos que repiten un mensaje que ya había llegado" in err
+    assert "no se entregan de nuevo, los borro de ahí" in err
+    assert "¿Lo entrego?" not in salida and "no llegó nada nuevo" not in salida
+    assert estado_de(proveedor, "Ventas", "anotados") == ["P-1"]
+    assert sobres(compartida / "de-a") == []
+
+
+def test_un_mensaje_imposible_con_numero_salteado_no_espera_para_siempre(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    """Un segundo Pedido del mismo pedido, con el número 5 (faltan el 2, 3 y 4): puede ser
+    un atraso, así que se espera... un día. Después se rechaza con su motivo y vuelve el
+    aviso; no queda en la carpeta compartida avisando en cada corrida."""
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    correr(capsys, monkeypatch, proveedor, "si")
+    ahora = [1_800_000_000.0]
+    monkeypatch.setattr(mate, "reloj_local", lambda: ahora[0])
+    dejar(compartida, del_otro(5, PEDIDO, "A", "comprador"))
+    for _ in range(2):
+        codigo, salida, err = correr(capsys, monkeypatch, proveedor)
+        assert "todavía no es el paso que toca: falta que llegue un mensaje anterior" in err
+        assert rechazados(proveedor) == {} and len(sobres(compartida / "de-a")) == 1
+        ahora[0] += 3600
+    assert list(de_socio(proveedor)["trabados"]) == ["5"]
+    ahora[0] += 86400
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor)
+    assert "todavía no es el paso que toca" not in err
+    (motivo,) = rechazados(proveedor).values()
+    assert "Pedido de Cliente: no era el paso que tocaba" in motivo
+    assert sobres(compartida / "de-a") == [] and de_socio(proveedor)["trabados"] == {}
+    aviso = mate.sobre_de_socio(ficha_de("A"), sobres(compartida / "de-b")[-1])[1]
+    assert (aviso["clase"], aviso["motivo"]) == ("falla", "orden")
+    # (como todo mensaje fuera de orden que se rechaza, cierra su conversación)
+    assert charla(proveedor, "P-1")["motivo"] == "llegó fuera de orden"
+
+
+def test_con_el_pestillo_puesto_no_se_dice_que_los_mensajes_van_sin_cifrar(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    mate.guardar_socios(str(comprador / "comprador.mate"), {"Proveedor": {
+        "clave": FIRMADA, "lado": "A", "carpeta": str(compartida), "estrenado": False}})
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones=pedir("P-2"))
+    assert "No mando ni entrego nada con Proveedor" in err
+    assert "van firmados pero SIN cifrar" not in err
+    # ...y con una clave sin cifrar de verdad (pedida), el renglón de rutina sigue estando.
+    mate.guardar_socios(str(comprador / "comprador.mate"), {"Proveedor": {
+        "clave": FIRMADA, "lado": "A", "carpeta": str(compartida), "estrenado": False,
+        "sin_cifrar_a_pedido": True}})
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones="")
+    assert "con Proveedor los mensajes van firmados pero SIN cifrar" in err
+
+
+def test_aceptar_sin_cifrar_cuenta_lo_anotado_que_va_a_salir_a_la_vista(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones="")
+    monkeypatch.setattr(mate, "biblioteca_de_cifrado", lambda: None)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("RESERVADO-1"))
+    assert len(de_socio(comprador)["en_espera"]) == 1
+    monkeypatch.chdir(comprador)
+    dicho = []
+
+    def entrada(texto):
+        dicho.append(texto)
+        return "no" if "dejan de ir cifrados" in texto else "si"
+
+    codigo = mate.orden_socio(
+        ["aceptar", "comprador.mate", "Proveedor", "--dictar", "--sin-cifrar"], dicho.append,
+        dicho.append, entrada=entrada, oculto=lambda _: FIRMADA)
+    assert codigo == 1
+    pregunta = next(r for r in dicho if "dejan de ir cifrados" in r)
+    assert "Además, 1 mensaje que estaba anotado sin salir va a salir SIN cifrar" in pregunta
+    assert mate.leer_socios(str(comprador / "comprador.mate"))[0]["Proveedor"]["clave"] == CLAVE
+
+
+def test_un_pendiente_cuyo_archivo_se_borro_no_traba_la_conversacion_para_siempre(
+        biblioteca, tmp_path, capsys, monkeypatch):
+    """Antes: 'buzon' decía "Esperan tu si: ninguno" y a la vez "P-1: espera tu si", y el
+    agente no podía seguir nunca. Ahora sale de la cuenta, se cierra y se avisa."""
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    correr(capsys, monkeypatch, proveedor, "si")
+    correr(capsys, monkeypatch, comprador, "despues", renglones="")
+    (pendiente,) = (comprador / "comprador.buzon" / "pendientes").iterdir()
+    pendiente.unlink()
+    visto = _buzon(capsys, monkeypatch, comprador)
+    assert "Esperan tu si: ninguno." in visto
+    assert "OJO: de 1 mensaje más que esperaba tu si ya no está el archivo" in visto
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, "si")
+    assert "OJO: 1 mensaje de Proveedor que esperaba tu si ya no está en" in err
+    assert "su conversación quedó RECHAZADA de tu lado" in err and "avisale" in err
+    assert "¿Lo entrego?" not in salida
+    assert de_socio(comprador)["traidos"] == []
+    assert en_que_anda(comprador, "P-1") == "rechazado"
+    assert charla(comprador, "P-1")["motivo"] == "se perdió el archivo que esperaba tu si"
+    visto = _buzon(capsys, monkeypatch, comprador)
+    assert "espera tu si:" not in visto and "ya no está el archivo" not in visto
+    # No se repite en cada corrida, y el error del agente ahora dice algo que se puede hacer.
+    codigo, salida, err = correr(capsys, monkeypatch, comprador,
+                                 renglones='enviar Confirmar { pedido: "P-1" } a Compras\n')
+    assert "ya no está en" not in err and "el pedido P-1 quedó rechazado" in err
+    # Con la carpeta 'pendientes' entera borrada, lo mismo.
+    con_renglones(comprador, pedir("P-2"))
+    correr(capsys, monkeypatch, comprador)
+    correr(capsys, monkeypatch, proveedor, "si")
+    correr(capsys, monkeypatch, comprador, "despues", renglones="")
+    shutil.rmtree(comprador / "comprador.buzon" / "pendientes")
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, "si")
+    assert "que esperaba tu si ya no está en" in err
+    assert en_que_anda(comprador, "P-2") == "rechazado"
+
+
+def test_antes_del_si_se_muestra_el_numero_que_recibe_el_agente():
+    assert mate.valor_ajeno(999.9999999999999) == "999.9999999999999"
+    assert mate.valor_ajeno(0.30000000000000004) == "0.30000000000000004"
+    assert mate.valor_ajeno(1e-7 + 1e-23) == mate.valor_ajeno(1e-7 + 1e-23).replace("e", "")
+    assert mate.valor_ajeno(0.3) == "0.3" and mate.valor_ajeno(1000.0) == "1000"
+    assert mate.valor_ajeno(2.5) == "2.5" and mate.valor_ajeno(7) == "7"
+    assert mate.valor_ajeno([0.1 + 0.2, {"a": 1.0}]) == "[0.30000000000000004, {a: 1}]"
+    assert mate.valor_ajeno(True) == "verdadero"
+    for numero in (999.9999999999999, 0.30000000000000004, 123456.78, 1e-7 + 1e-23):
+        assert float(mate.valor_ajeno(numero)) == numero
+
+
+def test_el_tope_de_conversaciones_recordadas_vale_tambien_al_rechazar():
+    charlas = {f"C-{n}": {"estado": "x", "ultimo": "?", "de": "socio", "inicio": "socio",
+                          "cierre": "rechazado"} for n in range(mate.MAX_CHARLAS + 3)}
+    charlas["abierta"] = {"estado": "x", "ultimo": "?", "de": "yo", "inicio": "yo"}
+    mate.podar_charlas(charlas, salvo="C-0")
+    assert len(charlas) == mate.MAX_CHARLAS
+    assert "C-0" in charlas and "abierta" in charlas and "C-1" not in charlas
+    fuente = (RAIZ / "mate.py").read_text(encoding="utf-8")
+    cuerpo = fuente.split("    def cerrar_charla(self")[1].split("\n    def ")[0]
+    assert "podar_charlas(charlas, id)" in cuerpo
+
+
+# Los caminos de la 0.8 y la 0.8.1, con la clave CIFRADA que sale cuando la biblioteca
+# está (test_socios.py los corre con la biblioteca tapada, o sea con claves sin cifrar).
+def test_socio_carpeta_y_quitar_con_una_clave_cifrada(biblioteca, tmp_path, capsys,
+                                                      monkeypatch):
+    comprador, proveedor, compartida = par(tmp_path)
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    nueva = tmp_path / "otra letra"
+    compartida.rename(nueva)
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones=pedir("P-2"))
+    assert "no veo la carpeta compartida con Proveedor" in err and "socio carpeta" in err
+    assert len(de_socio(comprador)["por_salir"]) == 1
+    codigo, salida, err = orden(capsys, monkeypatch, comprador, "socio", "carpeta",
+                                "comprador.mate", "Proveedor", f"--carpeta={nueva}")
+    assert codigo == 0 and "La clave NO cambió: sigue siendo la de control 735 884" in salida
+    ficha = mate.leer_socios(str(comprador / "comprador.mate"))[0]["Proveedor"]
+    assert ficha["clave"] == CLAVE and ficha["cifrado"] is True and ficha["estrenado"] is True
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones="")
+    assert [s["mate_buzon"] for s in sobres(nueva / "de-a")] == [3, 3]
+    mate.guardar_socios(str(proveedor / "proveedor.mate"), {"Cliente": {
+        "clave": CLAVE, "lado": "B", "carpeta": str(nueva), "estrenado": False}})
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor, "si", "si")
+    assert estado_de(proveedor, "Ventas", "anotados") == ["P-1", "P-2"]
+    codigo, salida, err = orden(capsys, monkeypatch, comprador, "socio", "quitar",
+                                "comprador.mate", "Proveedor", respuestas=["si"])
+    assert codigo == 0 and not (comprador / "comprador.socios.json").exists()
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones=pedir("P-3"))
+    assert "falta cargar la clave del socio Proveedor" in err
+    assert len(sobres(nueva / "de-b")) == 2  # (lo que mandó el proveedor no se tocó)
+    assert b"P-3" not in todo_lo_escrito(nueva)
+
+
+def test_renovar_una_clave_cifrada_con_sobres_cifrados_en_viaje(biblioteca, tmp_path, capsys,
+                                                                monkeypatch):
+    """Lo mío que quedó viajando cifrado con la clave anterior se saca y se avisa fuerte;
+    lo del socio con la clave vieja no se entrega, no se borra y no se contesta."""
+    comprador, proveedor, compartida = par(tmp_path)
+    pen = tmp_path / "pen"
+    pen.mkdir()
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    correr(capsys, monkeypatch, proveedor, "si")
+    correr(capsys, monkeypatch, comprador, "si", renglones=pedir("P-2"))
+    correr(capsys, monkeypatch, proveedor, "si")  # (la Cotizacion de P-2 queda viajando)
+    con_renglones(comprador, pedir("P-3"))
+    correr(capsys, monkeypatch, comprador, "despues")  # (P-3 queda viajando)
+    assert len(sobres(compartida / "de-a")) == 1
+    codigo, salida, err = orden(
+        capsys, monkeypatch, comprador, "socio", "renovar", "comprador.mate", "Proveedor",
+        f"--invitacion={pen}", respuestas=["si"])
+    assert codigo == 0, err
+    assert "por una nueva CIFRADA" in salida and "1 mensaje tuyo que tu socio todavía no trajo" in salida
+    nueva = mate.leer_socios(str(comprador / "comprador.mate"))[0]["Proveedor"]
+    assert nueva["cifrado"] is True and nueva["clave"] != CLAVE
+    assert nueva["antes"] == [{"huella": mate.huella_de_clave(CLAVE), "lado": "A"}]
+    # El proveedor todavía no aceptó y manda algo más con la clave vieja.
+    dejar(compartida, del_otro(9, cotizacion("P-9"), "B", "proveedor"))
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones="")
+    assert "que le habías mandado a Proveedor seguía en la carpeta compartida" in err
+    assert "con otra clave que la que tenés cargada" in err
+    assert "necesita Mate 0.9 o más nuevo y la biblioteca de cifrado" in err
+    assert sobres(compartida / "de-a") == [] and len(sobres(compartida / "de-b")) == 1
+    codigo, salida, err = orden(
+        capsys, monkeypatch, proveedor, "socio", "aceptar", "proveedor.mate", "Cliente",
+        f"--invitacion={pen}", respuestas=["si"])
+    assert codigo == 0 and "(clave CIFRADA)" in salida
+    correr(capsys, monkeypatch, comprador, renglones=pedir("P-4"))
+    codigo, salida, err = correr(capsys, monkeypatch, proveedor, "si")
+    assert ", cifrado) te manda Pedido" in salida
+    assert estado_de(proveedor, "Ventas", "anotados")[-1] == "P-4"
+
+
+def test_onedrive_y_la_clave_de_ensayo_avisan_igual_con_clave_cifrada(biblioteca, tmp_path,
+                                                                     capsys, monkeypatch):
+    (tmp_path / "nube").mkdir()
+    comprador = negocio(tmp_path / "nube", "comprador", COMPRADOR, "Proveedor", "A",
+                        ensayo=True)
+    monkeypatch.setenv("OneDrive", str(tmp_path / "nube"))
+    codigo, salida, err = correr(capsys, monkeypatch, comprador, renglones=pedir("P-1"))
+    assert "está adentro de OneDrive" in err and "la clave con Proveedor es de ENSAYO" in err
+    assert "SIN cifrar" not in err
+    (sobre,) = sobres(tmp_path / "nube" / "compartida" / "de-a")
+    assert sobre["mate_buzon"] == 3
+    assert "(control 735 884, CIFRADO, clave de ENSAYO)" in _buzon(capsys, monkeypatch, comprador)
+
+
+def test_el_manual_cuenta_los_limites_y_las_ordenes_que_agrego_la_revision():
+    leeme = (RAIZ / "README.md").read_text(encoding="utf-8")
+    seccion = leeme.split("### Agentes que se hablan en su propio idioma, cifrado")[1]
+    seccion = seccion.split("\n### ")[0]
+    limites = seccion.split("#### Lo que el cifrado no hace")[1]
+    for frase in ["**Con un socio sin cifrar, la huella del trato y el papel van a la vista.**",
+                  "**Los rechazados cifrados no se leen con el Bloc de notas.**",
+                  "**La IA de tu agente recibe el texto descifrado.**",
+                  "**Si restaurás una copia vieja de la carpeta entera del programa**",
+                  "`socio cifrar` antes de correr"]:
+        assert frase in limites, frase
+    for frase in ["`socio cerrar comprador.mate Proveedor A-17`", "**cerrada a mano**",
+                  "250 conversaciones abiertas", "no es una invitación de Mate entera",
+                  "en los dos lados"]:
+        assert frase in seccion, frase
+    assert "socio cerrar" in mate.texto_de_ayuda()
+    mejoras = (RAIZ / "MEJORAS.md").read_text(encoding="utf-8")
+    assert "socio cerrar" in mejoras.split("\n**130. ")[1].split("\n\n**")[0]
