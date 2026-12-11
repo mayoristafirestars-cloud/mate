@@ -7,8 +7,9 @@
 
 usar "14_trato.mate"
 
-# Cliente es cómo llamo yo al comprador. Solo le recibo estos dos mensajes.
-usar socio Cliente acepta Pedido, Confirmacion
+# Cliente es cómo llamo yo al comprador ('como comprador': ese es su papel en el trato, y
+# el mío es el otro). Solo le recibo estos dos mensajes, y en el orden del trato.
+usar socio Cliente como comprador acepta Pedido, Confirmacion
 
 agente Ventas {
     # La lista de precios y el stock de este negocio. (Acá van escritos a mano para que el

@@ -30,6 +30,10 @@ def sin_red_ni_registro(monkeypatch):
     monkeypatch.setenv("MATE_ORDEN", "python")
     monkeypatch.delenv("OneDrive", raising=False)
     monkeypatch.delenv("OneDriveConsumer", raising=False)
+    # (0.9) Estas pruebas son las de los socios FIRMADOS (sin cifrar), como en la 0.8: corren
+    # como en una PC sin la biblioteca de cifrado, donde 'nuevo socio' y 'socio invitar'
+    # siguen dando una clave sin cifrar. Las del cifrado están en test_cifrado.py.
+    monkeypatch.setattr(mate, "biblioteca_de_cifrado", lambda: None)
 
 
 # ── ayudas ──
@@ -1139,7 +1143,8 @@ def test_sin_el_si_nada_de_otro_negocio_se_anota(lugar, capsys, monkeypatch):
     # Sin teclado: quedan pendientes, el estado no cambia, y avisa cuántos hay.
     codigo, salida, err = orden(capsys, monkeypatch, local, "correr", "local.mate")
     assert codigo == 0 and suma(local) == 0 and "anotado" not in salida
-    assert 'Socio (control 663 460) te manda Dato { n: 1, nota: "hola" }' in salida
+    # (0.9: junto al control va cómo viajó el mensaje)
+    assert 'Socio (control 663 460, SIN cifrar) te manda Dato { n: 1, nota: "hola" }' in salida
     assert "Lo recibe: Caja." in salida
     assert "3 mensajes de socios esperan tu si" in err
     assert sobres(compartida / "de-b") == []  # ya están traídos, en la carpeta local
@@ -2500,7 +2505,7 @@ def test_nuevo_socio_y_el_manual_dicen_que_se_le_pasa_al_otro_negocio_y_que_nunc
     ayuda = mate.texto_de_ayuda()
     assert "socio carpeta comprador.mate Proveedor --carpeta=" in ayuda
     assert max(len(r) for r in ayuda.splitlines()) <= 100
-    assert "invitar|aceptar|renovar|quitar|carpeta" in mate.__doc__
+    assert "invitar|aceptar|renovar|cifrar|quitar|carpeta" in mate.__doc__
 
 
 
@@ -2578,7 +2583,7 @@ def test_ejemplo_14_el_no_a_un_aviso_de_falla_no_deja_el_pedido_esperando_callad
     # Las corridas siguientes ya no son mudas: el pedido que espera se nombra cada vez.
     for _ in range(2):
         salida, err = _correr(capsys, monkeypatch, comprador)
-        assert "El pedido A-17 ya salió y espera la cotización del proveedor" in salida
+        assert "El pedido A-17 ya está hecho y espera la cotización del proveedor" in salida
         assert "hablá con él" in salida and "otro número de pedido" in salida
 
 
@@ -2594,7 +2599,7 @@ def test_ejemplo_14_el_no_a_la_cotizacion_tampoco_deja_el_pedido_callado(
     assert "te manda Cotizacion" in salida and "tu socio recibe el aviso" in salida
     assert "Es un aviso, no un pedido nuevo" not in salida  # eso es solo de las fallas
     salida, err = _correr(capsys, monkeypatch, comprador)
-    assert "El pedido A-17 ya salió y espera la cotización del proveedor" in salida
+    assert "El pedido A-17 ya está hecho y espera la cotización del proveedor" in salida
     assert "¿Confirmás" not in salida
 
 

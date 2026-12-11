@@ -1198,6 +1198,69 @@ cerrar la 0.8. Sin palabras ni funciones nuevas (siguen 36 y 48).
   figura abierto en el registro de la 0.8.
 *Mirada: el mayorista que carga su lista de precios como la escribe · Esfuerzo: medio · Estado: hecha*
 
+**130. Agentes que se hablan en su propio idioma, cifrado (0.9)**
+- **Qué faltaba.** Los socios de la 0.8 firmaban pero no cifraban: quien veía la carpeta
+  compartida leía todo. Y el trato decía qué mensajes existían, pero no en qué orden: nada
+  impedía una confirmación sin pedido, ni se veía en qué andaba cada pedido.
+- **El cifrado.** El modo va en la clave (otras cifras de control: una 0.8 no carga una
+  clave cifrada). Con clave cifrada el sobre es `{mate_buzon: 3, socio, sal, cifrado}`:
+  ChaCha20-Poly1305 del paquete `cryptography` (opcional; Mate no trae cifrado propio), una
+  clave por sentido y por mensaje (HMAC de la clave, el lado, una sal al azar y el número),
+  todo lo que va en claro autenticado, y el interior rellenado a escalones de 4096 bytes.
+  La biblioteca se usa por una sola puerta, que la prueba con el caso conocido de la RFC
+  8439 una vez por corrida; si falta, está rota o no lo pasa, cuenta como ausente.
+- **Nunca baja solo a sin cifrar.** Sin biblioteca, con un socio cifrado no se manda ni se
+  entrega (lo que sale queda anotado). Un sobre firmado de un socio cifrado se rechaza
+  aunque su firma cierre. `socio aceptar` de una clave sin cifrar sobre un socio cifrado
+  frena (pide `--sin-cifrar` y un `si`); `socio renovar` sin biblioteca no genera una sin
+  cifrar sola; y una clave sin cifrar que aparece donde hubo una cifrada no se usa.
+  `socio cifrar` pasa un socio a cifrado. El número de control se muestra con el modo.
+- **El trato con pasos.** `contrato conversacion { id, entre, inicio, final, pasos }` y
+  `usar socio X como papel`. Al cargar: dos papeles, alternancia estricta, un solo turno
+  por estado, sin vueltas, sin estados sueltos ni sin salida, el campo del id en todos los
+  mensajes. Al mandar, un paso que no toca es un error en el renglón (y no se contesta lo
+  que todavía espera el `si`). Al recibir, se rechaza antes de preguntar, con el código
+  `orden`; lo que llega antes que su anterior espera en vez de rechazarse. Un `no`, una
+  falla o un aviso autenticado cierran la conversación en los dos lados (el aviso cierra
+  solo lo que dice el registro propio, no lo que repite el aviso).
+- **La huella del trato** (sha256 de los mensajes, reglas y pasos en forma canónica; se
+  muestra como 8 cifras) viaja en cada mensaje: tratos distintos se notan en el primero
+  (código `trato`), con las dos huellas a la vista. La muestran `verificar` y `buzon`.
+- **`buzon`** muestra por conversación: por salir, enviado, espera tu `si`, el socio
+  contestó, terminó, rechazado (y "se cortó" si cambió la clave con algo en el aire).
+- **Lo que corrigió la revisión.** El último mensaje del trato, si el socio no lo atiende,
+  ya no deja "terminó" de un lado y "rechazado" del otro (el aviso lo pasa a rechazado), y
+  mientras no salió figura "por salir". La orden `socio cerrar programa.mate Socio PEDIDO`
+  (o `--todas`) cierra de un lado las conversaciones que no van a seguir: sin ella, al
+  llegar al tope de 250 abiertas la única salida era `--olvidar` en los dos negocios; el
+  aviso del tope dice la orden. La orden para instalar la biblioteca con el Python en uso
+  se puede pegar en PowerShell (ruta pelada, o con `&` si trae espacios). Un socio que no
+  manda huella recibe su propio motivo (`sin_trato`), no "trato distinto". Un pendiente
+  cuyo archivo se borró ya no traba la conversación; un mensaje imposible con número
+  salteado se rechaza al día; un sobre repetido se borra con aviso; una biblioteca rota no
+  ensucia la pantalla ni se anuncia como "falta"; antes del `si` los números se muestran
+  exactos; y `socio aceptar --sin-cifrar` cuenta lo anotado que va a salir a la vista.
+- **Compatibilidad.** Claves, memorias y sobres de la 0.8/0.8.1 se leen igual; un socio sin
+  cifrar y sin pasos manda sobres idénticos a los de antes. Cambia a la vista: la pregunta
+  del `si` y `buzon` dicen `cifrado` o `SIN cifrar` al lado del control, y hay un aviso por
+  corrida por cada socio sin cifrar. Sin palabras clave ni funciones nuevas (36 y 48).
+- **Pruebas.** `pruebas/test_cifrado.py`: vector fijo del sobre, alteraciones de cada
+  parte, rechazo estricto por modo, la biblioteca ausente (simulada) y rota (en un proceso
+  aparte), fugas de la clave y de lo descifrado, relleno, memoria restaurada, cada error
+  del trato, el orden al mandar y al recibir, tratos distintos, y los estados de `buzon`.
+- **Quedó afuera, y está dicho en el manual:** el cifrado no fue revisado por nadie de
+  afuera; no hay secreto hacia adelante (una clave filtrada lee todo lo anterior); quien ve
+  la carpeta ve cuántos mensajes van, cuándo y de qué lado; en la PC propia nada va
+  cifrado; no hay reenvío de un mensaje perdido ni arbitraje del orden por un tercero; un
+  tope explícito de tamaño por sobre cifrado no se agregó (alcanza el de 8 KB por
+  mensaje); `buzon` valida la forma de un pendiente pero no su contrato completo; `socio
+  cerrar` no le avisa al otro negocio (se entera si sigue esa conversación); con la
+  carpeta entera del programa restaurada a antes de cifrar, Mate vuelve a mandar sin
+  cifrar (no lo puede notar: el manual dice hacer `socio cifrar` antes de correr); con la
+  memoria del que recibe restaurada, un sobre viejo repuesto se toma por nuevo y vuelve a
+  pedir el `si`; y nada de esto se probó en una Windows de verdad ni con una nube real.
+*Mirada: dos negocios que no quieren que el que administra la carpeta lea sus pedidos · Esfuerzo: alto · Estado: hecha*
+
 ## Lo que se descartó
 
 Para que quede constancia, estas ideas se discutieron y no entraron: funciones sin nombre con

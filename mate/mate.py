@@ -13,7 +13,7 @@ Uso:
     python3 mate.py corregir  archivo.mate Agente "la lección"   (y: lecciones, bitacora)
     python3 mate.py informe   (los errores de uso anotados; --para-mejorar, --borrar)
     python3 mate.py curso     (las clases para aprender Mate; curso 1 muestra la primera)
-    python3 mate.py socio     invitar|aceptar|renovar|quitar|carpeta programa.mate Socio
+    python3 mate.py socio     invitar|aceptar|renovar|cifrar|quitar|carpeta programa.mate Socio
                               (la clave para hablarse con el programa de otro negocio)
 """
 
@@ -27,6 +27,7 @@ if sys.version_info < (3, 10):  # antes que nada: con un Python viejo Mate falla
         "y proba de nuevo en una ventana nueva." % sys.version_info[:2])
 
 import ast
+import base64
 import csv
 import datetime
 import decimal
@@ -47,7 +48,7 @@ import types
 import unicodedata
 from collections import deque
 
-VERSION = "0.8.1"
+VERSION = "0.9"
 
 # El tope para que Mate siga siendo chico (mejora 90): no puede haber más palabras propias
 # ni más funciones incluidas que estas. Para agregar una hay que sacar otra, o discutir el
@@ -1268,7 +1269,9 @@ class Parser:
         return tk[1]
 
     def usar_socio(self, ln):
-        """usar socio Proveedor [acepta Tipo, Tipo...]: todo en un renglón."""
+        """usar socio Proveedor [como papel] [acepta Tipo, Tipo...]: todo en un renglón.
+        'como proveedor' (0.9) dice qué papel del trato (el 'contrato conversacion' con
+        'entre') hace ese socio; este programa hace el otro."""
         self.tomar()
         como = ("'usar socio' lleva el nombre que le das al otro negocio, con mayúscula "
                 "adelante, y los mensajes que le aceptás: usar socio Proveedor acepta "
@@ -1277,7 +1280,16 @@ class Parser:
         if tk[0] != "id" or tk[2] != ln or not tk[1][:1].isupper():
             raise ErrorMate(como, ln)
         nombre = self.tomar()[1]
-        tipos = []
+        tipos, papel = [], None
+        if self.es("kw", "como") and self.ver()[2] == ln:
+            self.tomar()
+            tk = self.ver()
+            if tk[0] != "id" or tk[2] != ln or tk[1] == "acepta":
+                raise ErrorMate(
+                    f"después de 'como' va el papel que hace {nombre} en el trato (uno de "
+                    f"los dos de 'entre'), por ejemplo: usar socio {nombre} como proveedor",
+                    ln)
+            papel = self.tomar()[1]
         if self.es("id", "acepta") and self.ver()[2] == ln:
             self.tomar()
             while True:
@@ -1296,7 +1308,7 @@ class Parser:
         tk = self.ver()
         if tk[0] != "eof" and tk[2] == ln:
             raise ErrorMate(como, ln)
-        return ("usar_socio", ln, nombre, tipos)
+        return ("usar_socio", ln, nombre, tipos, papel)
 
     def agente(self):
         ln = self.tomar()[2]
@@ -1835,9 +1847,10 @@ def analizar(fuente, ruta=None, _vistos=None, en_consola=False, _raiz=None, _aje
                 e.traido = True
             raise
         # De un archivo usado se toman las declaraciones, no lo que ejecuta ni sus pruebas.
+        # (0.9) ...y el trato entre socios: el 'contrato conversacion' que trae 'entre'.
         programa.extend(x for x in traido
                         if x[0] in ("mensaje", "agente", "funcion", "sea", "usar_python",
-                                    "usar_buzon"))
+                                    "usar_buzon") or es_trato_entre_socios(x))
     return traer_socios(traer_buzones(programa, ruta, raiz)) if arriba else programa
 
 
@@ -1853,10 +1866,23 @@ def traer_socios(programa):
     pedidos = [s for s in programa if s[0] == "usar_socio"]
     if not pedidos:
         return programa
+    # (0.9) Con 'como papel' el vocabulario queda cerrado: lo que se le acepta a ese socio
+    # son los mensajes que su papel manda en el trato. Si no se escribió el 'acepta', sale
+    # de ahí. (Los errores del trato y del 'como' los dice 'verificar', con su renglón.)
+    try:
+        trato = Trato.del_programa(programa)
+    except ErrorMate:
+        trato = None
+    if trato is not None:
+        programa = [
+            s[:3] + (trato.manda(s[4]),) + s[4:]
+            if s[0] == "usar_socio" and not s[3] and s[4] in trato.entre else s
+            for s in programa]
+        pedidos = [s for s in programa if s[0] == "usar_socio"]
     mensajes = list(dict.fromkeys(s[2] for s in programa if s[0] == "mensaje"))
     ocupados = {s[2]: s[0] for s in programa if s[0] in ("agente", "agente_ajeno", "mensaje")}
     vistos, nuevos = {}, []
-    for _, ln, nombre, _tipos in pedidos:
+    for _, ln, nombre, *_resto in pedidos:
         if nombre in vistos:
             raise ErrorMate(f"el socio {nombre} ya está declarado (línea {int(vistos[nombre])}"
                             "): va un solo 'usar socio' por cada socio, con todo lo que le "
@@ -1905,6 +1931,26 @@ def lo_que_declara(ruta, _vistos=None, _junto=None):
 def socios_declarados(programa):
     """{socio: [los mensajes que se le aceptan]} de los 'usar socio' del programa."""
     return {s[2]: list(s[3]) for s in programa if s[0] == "usar_socio"}
+
+
+def es_trato_entre_socios(s):
+    """¿Esa sentencia es un 'contrato conversacion' con 'entre' (el trato de dos negocios)?"""
+    return (s[0] == "contrato_conversacion" and _es_nodo(s[2], "mapa", 3)
+            and isinstance(s[2][2], list) and any(par[0] == "entre" for par in s[2][2]))
+
+
+def trato_y_papeles(programa):
+    """(el trato entre socios del programa o None, {socio: el papel que hace ESE socio}) de
+    un programa ya verificado. Solo figuran los socios con un 'como' que el trato conoce:
+    los demás no quedan vigilados. Si el trato tiene un error, (None, {})."""
+    try:
+        trato = Trato.del_programa(programa)
+    except ErrorMate:
+        trato = None
+    if trato is None:
+        return None, {}
+    return trato, {s[2]: s[4] for s in programa
+                   if s[0] == "usar_socio" and s[4] in trato.entre}
 
 
 def nombre_de_programa(ruta):
@@ -2617,9 +2663,36 @@ def verificar(programa, en_consola=False):
             agentes[s[2]] = list(s[3])
             estados[s[2]] = {}
             ajenos[s[2]] = s[4]
+    try:  # (0.9) el trato entre socios: sus errores se dicen acá, con su renglón
+        trato = Trato.del_programa(programa)
+    except ErrorMate as error:
+        trato = None
+        errores.append((error.linea, error.mensaje))
+    papel_de = {}  # socio -> el papel que hace (solo los que el trato conoce)
     for s in programa:  # (0.8) lo que se le acepta a cada socio
         if s[0] != "usar_socio":
             continue
+        if s[4] is not None and trato is None:
+            if not any(es_trato_entre_socios(x) for x in programa):
+                errores.append((s[1], (
+                    f"'usar socio {s[2]} como {s[4]}' pide un trato con pasos, y este "
+                    "programa no tiene ninguno: falta el 'contrato conversacion' con 'entre' "
+                    "(va en el archivo del trato, el que traen los dos negocios con 'usar'). "
+                    "Si todavía no hay pasos, sacale el 'como'")))
+        elif s[4] is not None and s[4] not in trato.entre:
+            errores.append((s[1], con_sugerencia(
+                f"'{s[4]}' no es ninguno de los dos papeles del trato (son "
+                f"{trato.entre[0]} y {trato.entre[1]}): usar socio {s[2]} como "
+                f"{trato.entre[1]}", s[4], trato.entre)))
+        elif s[4] is not None:
+            papel_de[s[2]] = s[4]
+            manda = trato.manda(s[4])
+            if set(s[3]) != set(manda):
+                errores.append((s[1], (
+                    f"el 'acepta' de {s[2]} no coincide con el trato: como {s[4]}, "
+                    f"{s[2]} manda {' y '.join(manda)}, y acá dice "
+                    f"{', '.join(s[3])}. Con 'como' el 'acepta' se puede sacar (sale del "
+                    f"trato), o tiene que decir: acepta {', '.join(manda)}")))
         for tipo in s[3]:
             reciben = [a for a, d in declarados.items() if any(m[1] == tipo for m in d[4])]
             if tipo not in mensajes:
@@ -2875,6 +2948,10 @@ def verificar(programa, en_consola=False):
                     elif a_quien in ajenos:
                         if msg[2] in del_contrato:
                             errores.append((ln, EN_EL_CONTRATO.format(n=msg[2])))
+                        elif trato is not None and a_quien in papel_de and msg[2] \
+                                not in trato.manda(trato.otro(papel_de[a_quien])):
+                            errores.append((ln, trato.no_lo_manda(
+                                msg[2], a_quien, papel_de[a_quien])))
                     elif n[0] == "preguntar" and nunca_responde(a_quien, msg[2]):
                         errores.append((ln, f"{a_quien} recibe '{msg[2]}' pero nunca "
                                             "responde: no se le puede preguntar (le falta "
@@ -5237,8 +5314,15 @@ class Buzon:
 #   lleva un número de orden por socio: así no se falsifica, no se devuelve y no se repite.
 # - Lo que no trae la firma de ese socio no se entrega ni se contesta: va a 'rechazados'.
 # - Nada de otro negocio llega a un agente sin el si del dueño, mensaje por mensaje.
-# - El contenido NO va cifrado: quien ve la carpeta compartida lee los mensajes.
-VERSION_DE_SOBRE_DE_SOCIO = 2  # el "mate_buzon" de un sobre entre negocios
+# - (0.9) Si la clave del par es CIFRADA, el contenido viaja cifrado (ver más abajo, "el
+#   sobre cifrado"). Con una clave sin cifrar, quien ve la carpeta compartida lee los mensajes.
+VERSION_DE_SOBRE_DE_SOCIO = 2  # el "mate_buzon" de un sobre FIRMADO entre negocios
+VERSION_DE_SOBRE_CIFRADO = 3  # ...y el de uno CIFRADO (0.9)
+ESCALON_DE_RELLENO = 4096  # un sobre cifrado se rellena hasta un múltiplo de estos bytes
+MAX_CIFRADO = 400_000  # bytes de lo cifrado de un sobre (holgado: un mensaje pesa 8 KB)
+MAX_ID_DE_CHARLA = 60  # letras del número de pedido (el 'id' del trato) entre negocios
+MAX_CHARLAS = 500  # conversaciones del trato que se recuerdan por socio
+MAX_CHARLAS_ABIERTAS = 250  # ...abiertas a la vez, empezadas por cada lado
 MAX_MENSAJE_DE_SOCIO = 8000  # bytes de un mensaje entre negocios (entra entero en pantalla)
 MAX_TEXTO_DE_SOCIO = 500  # letras de un texto adentro de un mensaje entre negocios
 MAX_NIVELES_DE_SOCIO = 4  # cosas una adentro de otra en un mensaje entre negocios
@@ -5262,9 +5346,42 @@ MOTIVOS_DE_SOCIO = {
     "no_acepto": "tu socio no acepta ese tipo de mensaje",
     "descartado": "el dueño lo descartó",
     "fallo": "el programa de tu socio falló al atenderlo",
+    # (0.9) los dos del trato: los pasos y la huella
+    "orden": "no era el paso que tocaba según el trato",
+    "trato": ("tu socio tiene el trato distinto (comparen trato.mate: tiene que ser el mismo "
+              "archivo en los dos negocios)"),
+    "sin_trato": ("tu socio vigila los pasos del trato y tu programa no le manda la huella: "
+                  "a tu 'usar socio' le falta el 'como papel' (o este Mate es más viejo que "
+                  "el de él)"),
 }
+# Cómo queda anotada, del lado que rechaza, la conversación de un mensaje rechazado.
+CIERRES_POR_RECHAZO = {
+    "contrato": "no cumplía el contrato", "no_acepto": "ese mensaje no se acepta",
+    "descartado": "el dueño lo descartó", "fallo": "tu programa falló al atenderlo",
+    "orden": "llegó fuera de orden", "trato": "tu socio tiene el trato distinto",
+    "sin_trato": "tu socio no manda la huella del trato (le falta el 'como', o su Mate es viejo)",
+}
+# ...y cómo queda del lado que MANDÓ, cuando le llega el aviso de su socio (dicho desde acá:
+# "el dueño lo descartó" a secas se leería como si lo hubiera descartado uno mismo).
+CIERRES_POR_AVISO = {
+    "contrato": "tu socio lo rechazó: no cumple su contrato",
+    "no_acepto": "tu socio no acepta ese mensaje",
+    "descartado": "el dueño de tu socio dijo que no",
+    "fallo": "el programa de tu socio falló al atenderlo",
+    "orden": "tu socio lo rechazó: para él no era el paso que tocaba",
+    "trato": "tu socio tiene el trato distinto",
+    "sin_trato": "tu socio lo rechazó: tu programa no le manda la huella del trato",
+}
+CIERRES_DE_CHARLA = (None, "terminó", "rechazado", "cortada", "cerrada")
 _FIRMA = re.compile(r"[0-9a-f]{64}")
 _HUELLA = re.compile(r"[0-9a-f]{8}")
+_SAL = re.compile(r"[0-9a-f]{32}")
+_HUELLA_DE_TRATO = re.compile(r"[0-9a-f]{32}")
+CLAVES_DE_SOBRE_CIFRADO = frozenset(("mate_buzon", "socio", "sal", "cifrado"))
+# Lo ÚNICO que puede venir adentro de un sobre cifrado (lista cerrada):
+CLAVES_DEL_INTERIOR = frozenset((
+    "id", "clase", "de", "para", "conversacion", "en_respuesta_a", "cuando", "mensaje",
+    "motivo", "campo", "trato", "papel", "relleno"))
 _SOBRE_EN_COMPARTIDA = re.compile(r"([0-9]{8,16})-[0-9a-f]{8}\.json")
 _PENDIENTE_DE_SOCIO = re.compile(r"s([0-9a-f]{8})-([0-9]{8,16})\.json")
 _NOMBRE_DE_CAMPO = re.compile(r"[^\W\d]\w{0,40}")
@@ -5273,7 +5390,9 @@ TEXTO_DEL_LEEME = (
     "Esta carpeta la usan dos programas de Mate, de dos negocios, para mandarse mensajes.\n"
     "- En de-a escribe uno y en de-b el otro. Cada archivo es un mensaje firmado.\n"
     "- No edites, renombres ni copies acá adentro: Mate lee y borra lo que le toca.\n"
-    "- Los mensajes NO van cifrados: quien ve esta carpeta los puede leer.\n"
+    "- Los mensajes van cifrados SOLO si los dos negocios cargaron una clave cifrada (Mate\n"
+    "  0.9 o más nuevo, con la biblioteca 'cryptography'). Si no, van firmados pero sin\n"
+    "  cifrar: quien ve esta carpeta los puede leer. Cada negocio lo ve con la orden 'buzon'.\n"
     "- La clave de los socios NO va acá, nunca. Tampoco los programas (.mate).\n")
 
 
@@ -5320,39 +5439,81 @@ def valor_ajeno(v):
     if isinstance(v, Registro):
         return texto_ajeno(v.tipo, 60) + " { " + ", ".join(
             f"{texto_ajeno(k, 60)}: {valor_ajeno(x)}" for k, x in v.campos.items()) + " }"
+    if type(v) is float and math.isfinite(v):
+        # (0.9) Antes del si se muestra el número que recibe el agente, no uno redondeado:
+        # 999.9999999999999 no se muestra como 1000.
+        visto = formato(v, False)
+        try:
+            exacto = float(visto) == v
+        except ValueError:
+            exacto = False
+        if not exacto:
+            visto = repr(v) if "e" not in repr(v) else format(decimal.Decimal(repr(v)), "f")
+        return texto_ajeno(visto, MAX_NUMERO_A_LA_VISTA)
     return texto_ajeno(formato(v, False), MAX_NUMERO_A_LA_VISTA)
 
 
 # ── la clave ──
-def control_de_clave(cifras):
+# (0.9) El MODO va en la clave: una clave nace "sin cifrar" (firmada, como en la 0.8) o
+# "cifrada", y no cambia nunca. Lo dicen sus 4 cifras de control, que se calculan distinto.
+# Así no hay nada que negociar entre los dos lados ni manera de bajar de modo sin cambiar la
+# clave; y una 0.8.1 no carga una clave cifrada ("no cierra"): falla hacia el lado seguro.
+def control_de_clave(cifras, cifrada=False):
     """Las 4 cifras de control de una clave (salen de las otras 40): si al dictarla se
-    cambia una cifra, no coinciden."""
-    resumen = hashlib.sha256(("mate-socio-1 clave " + cifras).encode("ascii")).hexdigest()
+    cambia una cifra, no coinciden. Las de una clave cifrada salen con otra etiqueta."""
+    etiqueta = "mate-socio-2 clave cifrada " if cifrada else "mate-socio-1 clave "
+    resumen = hashlib.sha256((etiqueta + cifras).encode("ascii")).hexdigest()
     return f"{int(resumen, 16) % 10000:04d}"
 
 
-def nueva_clave_de_socio():
+def nueva_clave_de_socio(cifrada=False):
     """40 cifras al azar (unos 133 bits), de a una, más las 4 de control. Van cifras y no
-    letras porque se dictan por teléfono sin confundir B con V."""
+    letras porque se dictan por teléfono sin confundir B con V. cifrada: con el control de
+    las claves cifradas (y nunca una cuyo control coincida con el de las sin cifrar: se
+    leería como sin cifrar)."""
     while True:
         cifras = "".join(str(secrets.randbelow(10)) for _ in range(LARGO_DE_CLAVE - 4))
-        if len(set(cifras)) >= CIFRAS_DISTINTAS_DE_CLAVE:  # (al azar pasa siempre)
+        if len(set(cifras)) < CIFRAS_DISTINTAS_DE_CLAVE:  # (al azar no pasa nunca)
+            continue
+        if not cifrada:
             return cifras + control_de_clave(cifras)
+        if control_de_clave(cifras, True) != control_de_clave(cifras):
+            return cifras + control_de_clave(cifras, True)
+
+
+def clave_y_modo(texto):
+    """(la clave limpia de 44 cifras, si es CIFRADA) si eso es una clave bien escrita; si
+    no, (None, False). Se acepta con espacios o guiones entre los grupos. Nada de frases
+    elegidas a mano, ni una clave "fácil" armada a mano (todos ceros con su control): una
+    clave al azar nunca trae tan pocas cifras distintas. El orden es fijo: primero se
+    prueba el control de las sin cifrar, así toda clave de la 0.8 sigue siendo lo que era."""
+    if not isinstance(texto, str):
+        return None, False
+    cifras = re.sub(r"[\s\-]", "", texto)
+    if len(cifras) != LARGO_DE_CLAVE or not (cifras.isascii() and cifras.isdigit()):
+        return None, False
+    if len(set(cifras[:-4])) < CIFRAS_DISTINTAS_DE_CLAVE:
+        return None, False
+    if hmac.compare_digest(control_de_clave(cifras[:-4]), cifras[-4:]):
+        return cifras, False
+    if hmac.compare_digest(control_de_clave(cifras[:-4], True), cifras[-4:]):
+        return cifras, True
+    return None, False
 
 
 def clave_de_socio_valida(texto):
-    """La clave limpia (44 cifras) si eso es una clave bien escrita; si no, None. Se acepta
-    con espacios o guiones entre los grupos. Nada de frases elegidas a mano, ni una clave
-    "fácil" armada a mano (todos ceros con su control): una clave al azar nunca trae tan
-    pocas cifras distintas."""
-    if not isinstance(texto, str):
-        return None
-    cifras = re.sub(r"[\s\-]", "", texto)
-    if len(cifras) != LARGO_DE_CLAVE or not (cifras.isascii() and cifras.isdigit()):
-        return None
-    if len(set(cifras[:-4])) < CIFRAS_DISTINTAS_DE_CLAVE:
-        return None
-    return cifras if hmac.compare_digest(control_de_clave(cifras[:-4]), cifras[-4:]) else None
+    """La clave limpia (44 cifras) si eso es una clave bien escrita (sin cifrar o
+    cifrada); si no, None. Ver clave_y_modo."""
+    return clave_y_modo(texto)[0]
+
+
+def es_clave_cifrada(clave):
+    """¿Esa clave es de las CIFRADAS? (lo dice su control; una que no cierra, no)"""
+    return clave_y_modo(clave)[1]
+
+
+def modo_a_la_vista(clave):
+    return "CIFRADA" if es_clave_cifrada(clave) else "SIN CIFRAR"
 
 
 def clave_en_grupos(clave):
@@ -5387,7 +5548,10 @@ def bytes_canonicos(sobre):
 
 def firma_de_sobre(sobre, clave, lado):
     """La firma de ese sobre hecha por ese lado ("A" o "B"). Cada lado firma con una clave
-    derivada distinta: un sobre mío que me devuelven no verifica como del otro."""
+    derivada distinta: un sobre mío que me devuelven no verifica como del otro. Con una
+    clave CIFRADA no se firma nunca (ValueError): con ella todo va cifrado (0.9)."""
+    if es_clave_cifrada(clave):
+        raise ValueError("con una clave cifrada no se firma: se cifra")
     return hmac.new(_derivada(clave, "firma " + lado), bytes_canonicos(sobre),
                     hashlib.sha256).hexdigest()
 
@@ -5398,6 +5562,326 @@ def huella_de_mensaje(mensaje):
     except (ValueError, RecursionError, TypeError):
         return ""
     return hashlib.sha256(crudo.encode("ascii")).hexdigest()[:16]
+
+
+# ── el sobre cifrado (0.9) ──
+# La biblioteca estándar de Python no trae cifrado autenticado, y acá NO se escribe
+# criptografía a mano: se usa el paquete 'cryptography' (ChaCha20-Poly1305) SOLO si está
+# instalado. Mate sigue siendo un archivo que anda sin instalar nada: sin la biblioteca, con
+# un socio de clave cifrada no se manda ni se entrega (y se dice cómo instalarla); nunca se
+# baja a "firmado" por su cuenta.
+# - Lo que va en claro: {"mate_buzon": 3, "socio": {huella, lado, numero}, "sal", "cifrado"},
+#   exactamente esas cuatro claves. Todo lo demás (el mensaje, de quién, la conversación, la
+#   huella del trato) va adentro de "cifrado", relleno hasta un múltiplo de 4096 bytes.
+# - La clave de cada mensaje sale de la clave del par con HMAC-SHA256 de la biblioteca
+#   estándar: una por sentido (A o B) y distinta de las de firma, y adentro la sal (16 bytes
+#   al azar por mensaje) y el número. El nonce es el número: no depende del reloj. La sal
+#   hace que una memoria restaurada (el número se repite) no repita el par (clave, nonce).
+# - Todo lo que va en claro entra como "datos asociados": cambiar una letra de cualquier
+#   parte del sobre lo invalida.
+def podar_charlas(charlas, salvo=None):
+    """Si hay más conversaciones que el tope, se olvidan las cerradas más viejas."""
+    sobran = len(charlas) - MAX_CHARLAS
+    for id in [k for k, c in charlas.items() if c.get("cierre") and k != salvo][:max(0, sobran)]:
+        del charlas[id]
+
+
+def cerrar_charlas_a_mano(est, cuales):
+    """La orden 'socio cerrar': esas conversaciones abiertas (cuales: sus pedidos, o None
+    para todas) quedan "cerrada" de ESTE lado. No le avisa al socio: si él sigue esa
+    conversación, lo que mande se rechaza por fuera de orden y ahí se entera. Lo que
+    esperaba el si queda anotado en "espera" para que la corrida siguiente lo descarte (y
+    de eso sí le avise). Devuelve los pedidos que cerró."""
+    cerradas = []
+    for id, charla in (est.get("charlas") or {}).items():
+        if charla.get("cierre") or (cuales is not None and id not in cuales):
+            continue
+        charla["cierre"] = "cerrada"
+        charla["cuando"] = f"{datetime.date.today():%d/%m}"
+        cerradas.append(id)
+    return cerradas
+
+
+class SinBiblioteca(Exception):
+    """Hace falta la biblioteca de cifrado y no está (o no sirve)."""
+
+
+_CIFRADO_PROBADO = {}  # (una vez por proceso) la clase que se probó -> si pasó el vector
+
+
+def _vector_de_cifrado(clase):
+    """El caso conocido de la RFC 8439 (2.8.2): cifrar da ESO y abrir lo devuelve."""
+    clave = bytes(range(0x80, 0xa0))
+    nonce = bytes.fromhex("070000004041424344454647")
+    asociados = bytes.fromhex("50515253c0c1c2c3c4c5c6c7")
+    claro = (b"Ladies and Gentlemen of the class of '99: If I could offer you only one "
+             b"tip for the future, sunscreen would be it.")
+    cifrado = clase(clave).encrypt(nonce, claro, asociados)
+    return (len(cifrado) == len(claro) + 16
+            and cifrado[:16].hex() == "d31a8d34648e60db7b86afbc53ef7ec2"
+            and cifrado[-16:].hex() == "1ae10b594f09e26a7e902ecbd0600691"
+            and clase(clave).decrypt(nonce, cifrado, asociados) == claro)
+
+
+def estado_del_cifrado():
+    """("ok", la clase que cifra), ("falta", None) o ("rota", None). El import va ACÁ
+    adentro y en ningún otro lado: es la única puerta a la biblioteca. Falla cerrada también
+    con una biblioteca rota o vieja: antes de usarla tiene que pasar el caso conocido."""
+    if _CIFRADO_PROBADO.get("no carga"):
+        return "rota", None  # (ya reventó al cargar en este proceso: no se insiste)
+    # Una biblioteca rota puede escribir por su cuenta renglones en inglés en la pantalla
+    # (el "pánico" de su parte en Rust): mientras se la carga y se la prueba, se tapan.
+    ruido = _tapar_ruido()
+    try:
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305 as clase
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except ModuleNotFoundError as e:
+            return ("falta" if (e.name or "").split(".")[0] == "cryptography"
+                    else "rota"), None
+        except BaseException:  # (los errores de su parte en Rust no heredan de Exception)
+            _CIFRADO_PROBADO["no carga"] = True
+            return "rota", None
+        probada = _CIFRADO_PROBADO.get("clase")
+        if probada is None or probada[0] is not clase:
+            try:
+                anda = _vector_de_cifrado(clase) is True
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:
+                anda = False
+            probada = _CIFRADO_PROBADO["clase"] = (clase, anda)
+        return ("ok", clase) if probada[1] else ("rota", None)
+    finally:
+        _destapar_ruido(ruido)
+
+
+def _tapar_ruido():
+    """Manda a ningún lado lo que se escriba en la salida de errores (la de Python y la del
+    sistema, que es donde escribe una biblioteca compilada), hasta _destapar_ruido. Solo
+    hace falta la primera vez (después la biblioteca ya está cargada y probada). Si no se
+    puede, no tapa nada: devuelve None."""
+    if _CIFRADO_PROBADO.get("clase") is not None:
+        return None
+    guardado = nulo = None
+    try:
+        sys.stderr.flush()
+        guardado = os.dup(2)
+        nulo = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nulo, 2)
+        os.close(nulo)
+    except (OSError, ValueError, AttributeError):
+        for fd in (guardado, nulo):
+            try:
+                if fd is not None:
+                    os.close(fd)
+            except OSError:
+                pass
+        return None
+    de_python, sys.stderr = sys.stderr, io.StringIO()
+    return guardado, de_python
+
+
+def _destapar_ruido(ruido):
+    if ruido is None:
+        return
+    guardado, de_python = ruido
+    sys.stderr = de_python
+    try:
+        os.dup2(guardado, 2)
+        os.close(guardado)
+    except OSError:
+        pass
+
+
+def biblioteca_de_cifrado():
+    """Lo que cifra (ChaCha20-Poly1305 del paquete 'cryptography'), o None si en esta PC
+    no está o no sirve. Todo lo que cifra o abre pasa por acá."""
+    return estado_del_cifrado()[1]
+
+
+def que_pasa_con_el_cifrado():
+    """Por qué no hay con qué cifrar, en pocas palabras: "falta la biblioteca de cifrado",
+    o "la biblioteca de cifrado está instalada pero no sirve" (rota, vieja o a medio
+    instalar). No son lo mismo, y no se dicen las dos cosas a la vez."""
+    if estado_del_cifrado()[0] == "rota":
+        return "la biblioteca de cifrado está instalada pero no sirve"
+    return "falta la biblioteca de cifrado"
+
+
+def con_este_python(python=None, en_windows=None):
+    """El Python que está corriendo Mate, escrito para pegarlo tal cual como comando. En
+    Windows se piensa en PowerShell, que es donde se usa Mate: ahí un renglón que empieza
+    con un texto entre comillas no es un comando (hace falta el & adelante). Si la ruta no
+    trae espacios ni nada raro va pelada, que anda en PowerShell y en el símbolo del
+    sistema."""
+    python = (sys.executable or "python") if python is None else python
+    if re.fullmatch(r"[\w.:\\/~\-]+", python):
+        return python
+    if os.name == "nt" if en_windows is None else en_windows:
+        return "& " + entre_comillas_simples(python)
+    return "'" + python.replace("'", "'\\''") + "'"
+
+
+def ordenes_para_instalar_cifrado():
+    """(la orden corta, la del Python que está corriendo Mate): en una PC con dos Python,
+    'py' puede ser el otro; y hay PC sin 'py' (el Python de la tienda de Microsoft)."""
+    que = "install --upgrade" if estado_del_cifrado()[0] == "rota" else "install"
+    return (f"py -m pip {que} cryptography",
+            f"{con_este_python()} -m pip {que} cryptography")
+
+
+def como_instalar_cifrado():
+    """El renglón que dice cómo conseguir la biblioteca (o cómo actualizarla, si está y no
+    sirve), con las dos órdenes. Qué pasa lo dice que_pasa_con_el_cifrado()."""
+    corta, larga = ordenes_para_instalar_cifrado()
+    return (("Actualizala con:  " if "--upgrade" in corta else "Instalala con:  ")
+            + f"{corta}   (si eso no anda, o 'py' no es el Python con que corre Mate, con "
+            f"este otro renglón:  {larga} )")
+
+
+def _clave_de_mensaje(clave, lado, sal, numero):
+    de_lado = hmac.new(clave.encode("ascii"), ("mate-socio-2 cifrado " + lado).encode("ascii"),
+                       hashlib.sha256).digest()
+    return hmac.new(de_lado, b"mate-sobre-3 clave\n" + sal + numero.to_bytes(8, "big"),
+                    hashlib.sha256).digest()
+
+
+def _datos_asociados(quien, sal_escrita):
+    return b"mate-sobre-3\n" + json.dumps(
+        {"mate_buzon": VERSION_DE_SOBRE_CIFRADO, "sal": sal_escrita,
+         "socio": {"huella": quien["huella"], "lado": quien["lado"],
+                   "numero": quien["numero"]}},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def interior_con_relleno(interior):
+    """Los bytes que se cifran: el interior, escrito de una sola manera y con un "relleno"
+    de equis que lo lleva a un múltiplo de 4096 bytes (así el tamaño no delata el tipo)."""
+    if set(interior) - (CLAVES_DEL_INTERIOR - {"relleno"}):
+        raise ValueError("el interior de un sobre cifrado trae algo que no va")
+
+    def escrito(relleno):
+        return json.dumps(dict(interior, relleno=relleno), sort_keys=True,
+                          separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+
+    return escrito("x" * (-len(escrito("")) % ESCALON_DE_RELLENO)).encode("ascii")
+
+
+def cifrar_sobre(interior, clave, quien, sal=None):
+    """El sobre cifrado ({"mate_buzon": 3, ...}) de ese interior, para ese {huella, lado,
+    numero}. La sal es nueva en cada sellado (sal=...: solo para el vector de las pruebas).
+    SinBiblioteca si no hay con qué; ValueError si no se puede."""
+    if not es_clave_cifrada(clave):
+        raise ValueError("esa clave no es de las cifradas")
+    clase = biblioteca_de_cifrado()
+    if clase is None:
+        raise SinBiblioteca
+    sal = secrets.token_bytes(16) if sal is None else sal
+    numero = quien["numero"]
+    if type(numero) is not int or not 1 <= numero <= MAX_NUMERO_DE_SOBRE or len(sal) != 16:
+        raise ValueError("número o sal imposibles")
+    claro = interior_con_relleno(interior)
+    try:
+        cifrado = clase(_clave_de_mensaje(clave, quien["lado"], sal, numero)).encrypt(
+            b"\0" * 4 + numero.to_bytes(8, "big"), claro, _datos_asociados(quien, sal.hex()))
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:
+        raise ValueError("no se pudo cifrar") from None
+    return {"mate_buzon": VERSION_DE_SOBRE_CIFRADO,
+            "socio": {"huella": quien["huella"], "lado": quien["lado"], "numero": numero},
+            "sal": sal.hex(), "cifrado": base64.b64encode(cifrado).decode("ascii")}
+
+
+def partes_de_sobre_cifrado(datos):
+    """(sal, lo cifrado) en bytes si eso tiene EXACTAMENTE la forma de un sobre cifrado; si
+    no, None. No usa ninguna clave. Estricto: un solo juego de claves, la sal en minúsculas,
+    y el base64 escrito de la única manera (si no, el mismo sobre se podría reescribir con
+    otra letra y parecer "otro contenido con el mismo número")."""
+    if not isinstance(datos, dict) or set(datos) != CLAVES_DE_SOBRE_CIFRADO:
+        return None
+    version, quien, sal, cifrado = (datos[k] for k in ("mate_buzon", "socio", "sal", "cifrado"))
+    if type(version) is not int or version != VERSION_DE_SOBRE_CIFRADO \
+            or not isinstance(quien, dict) or set(quien) != {"huella", "lado", "numero"} \
+            or not (isinstance(quien["huella"], str) and _HUELLA.fullmatch(quien["huella"])) \
+            or quien["lado"] not in ("A", "B") or type(quien["numero"]) is not int \
+            or not 1 <= quien["numero"] <= MAX_NUMERO_DE_SOBRE \
+            or not (isinstance(sal, str) and _SAL.fullmatch(sal)) \
+            or not isinstance(cifrado, str) or not cifrado.isascii() \
+            or len(cifrado) > 2 * MAX_CIFRADO:
+        return None
+    try:
+        crudo = base64.b64decode(cifrado.encode("ascii"), validate=True)
+    except ValueError:
+        return None
+    if not 17 <= len(crudo) <= MAX_CIFRADO \
+            or base64.b64encode(crudo).decode("ascii") != cifrado:
+        return None
+    return bytes.fromhex(sal), crudo
+
+
+def marca_de_sobre(sobre):
+    """16 letras que distinguen ese sobre de otro con el mismo número: salen de la firma
+    (firmado) o de los bytes de lo cifrado (cifrado: los pone abrir_sobre_cifrado)."""
+    return sobre["firma"][:16] if "firma" in sobre else sobre["marca"]
+
+
+def abrir_sobre_cifrado(datos, clave):
+    """(por qué no, None) o (None, el sobre de adentro) de un sobre cifrado con esa clave.
+    El sobre que devuelve tiene la forma de siempre (id, clase, mensaje...), más "socio",
+    "mate_buzon": 3 y su "marca". No prueba con ninguna otra clave. SinBiblioteca si no hay
+    con qué abrir: eso no es un motivo para rechazar nada."""
+    partes = partes_de_sobre_cifrado(datos)
+    if partes is None:
+        return "no tiene la forma de un sobre cifrado de Mate", None
+    quien = datos["socio"]
+    clase = biblioteca_de_cifrado()
+    if clase is None:
+        raise SinBiblioteca
+    try:
+        # (los datos asociados se arman de nuevo con lo leído, nunca con los bytes del
+        # archivo: da igual cómo estaba escrito el JSON de afuera)
+        claro = clase(_clave_de_mensaje(clave, quien["lado"], partes[0], quien["numero"])) \
+            .decrypt(b"\0" * 4 + quien["numero"].to_bytes(8, "big"), partes[1],
+                     _datos_asociados(quien, datos["sal"]))
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:  # (nunca se muestra lo que diga la biblioteca)
+        return "no lo cifró tu socio con esta clave, o alguien lo cambió", None
+    adentro = "lo que trae adentro no tiene la forma de un sobre de Mate"
+    try:
+        interior, repetidas = json_de_sobre(claro)
+    except (ValueError, RecursionError):
+        return adentro, None
+    if repetidas:
+        return "trae claves repetidas adentro (un sobre cifrado no puede)", None
+    if not isinstance(interior, dict) or set(interior) - CLAVES_DEL_INTERIOR:
+        return adentro, None
+    relleno = interior.pop("relleno", "")  # (se saca antes de cualquier otro uso)
+    if not isinstance(relleno, str) or len(relleno) > ESCALON_DE_RELLENO \
+            or relleno.strip("x") or demasiado_hondo(interior) \
+            or interior.get("clase") not in ("mensaje", "falla"):
+        return adentro, None
+    trato, papel = interior.get("trato"), interior.get("papel")
+    if trato is not None and not (isinstance(trato, str) and _HUELLA_DE_TRATO.fullmatch(trato)) \
+            or papel is not None and not (isinstance(papel, str)
+                                          and _NOMBRE_DE_CAMPO.fullmatch(papel)):
+        return adentro, None
+    interior["mate_buzon"] = VERSION_DE_SOBRE_CIFRADO
+    interior["socio"] = {"huella": quien["huella"], "lado": quien["lado"],
+                         "numero": quien["numero"]}
+    interior["marca"] = hashlib.sha256(partes[1]).hexdigest()[:16]
+    return None, interior
+
+
+def nombre_de_sobre(sobre):
+    """El nombre con que un sobre va a la carpeta compartida: el número y 8 letras que
+    salen del id (firmado) o de lo cifrado (cifrado: de adentro no se usa nada)."""
+    partes = partes_de_sobre_cifrado(sobre)
+    de_que = partes[1] if partes is not None else sobre["id"].encode("utf-8", "replace")
+    return f"{sobre['socio']['numero']:08d}-{hashlib.sha256(de_que).hexdigest()[:8]}.json"
 
 
 def demasiado_hondo(v, tope=MAX_NIVELES_DE_SOBRE):
@@ -5548,13 +6032,22 @@ def leer_socios(ruta_programa):
         return {}, roto
     fichas, mal = {}, False
     for socio, ficha in socios.items():
-        clave = clave_de_socio_valida(ficha.get("clave")) if isinstance(ficha, dict) else None
+        clave, cifrada = clave_y_modo(ficha.get("clave")) if isinstance(ficha, dict) \
+            else (None, False)
+        # (0.9) El modo lo dice la CLAVE. La ficha lo repite ("cifrado": true) solo para
+        # quien la mire: si no coinciden, alguien la tocó a mano y no vale (no se baja de
+        # cifrado a sin cifrar editando el archivo).
         if clave is None or ficha.get("lado") not in ("A", "B") \
-                or not isinstance(ficha.get("carpeta"), str) or not ficha["carpeta"]:
+                or not isinstance(ficha.get("carpeta"), str) or not ficha["carpeta"] \
+                or ficha.get("cifrado", False) is not cifrada:
             mal = True
             continue
         fichas[socio] = {"clave": clave, "lado": ficha["lado"], "carpeta": ficha["carpeta"],
                          "estrenado": ficha.get("estrenado") is True}
+        if cifrada:
+            fichas[socio]["cifrado"] = True
+        elif ficha.get("sin_cifrar_a_pedido") is True:
+            fichas[socio]["sin_cifrar_a_pedido"] = True
         if ficha.get("ensayo") is True:
             fichas[socio]["ensayo"] = True
         antes = [{"huella": a["huella"], "lado": a["lado"]}
@@ -5575,11 +6068,19 @@ def guardar_socios(ruta_programa, fichas):
         if os.path.lexists(archivo):
             os.remove(archivo)
         return
+    limpias = {}
+    for socio, ficha in fichas.items():  # ("cifrado" se anota según la clave, no al revés)
+        ficha = {k: v for k, v in ficha.items() if k != "cifrado"}
+        if es_clave_cifrada(ficha.get("clave")):
+            ficha["cifrado"] = True
+            ficha.pop("sin_cifrar_a_pedido", None)
+        limpias[socio] = ficha
+    fichas = limpias
     texto = json.dumps({
         "que_es": f"Las claves de los socios de {os.path.basename(ruta_programa)}. NO lo "
                   "copies, no lo mandes y no lo subas a ningún lado: quien lo tenga puede "
-                  "firmar mensajes como vos o como tu socio. No se edita a mano: lo lleva "
-                  "la orden 'socio' de Mate.",
+                  "firmar mensajes como vos o como tu socio (y leer los cifrados). No se "
+                  "edita a mano: lo lleva la orden 'socio' de Mate.",
         "socios": fichas}, ensure_ascii=False, indent=2) + "\n"
     provisorio = f"{archivo}.{os.getpid()}-{secrets.token_hex(4)}.tmp"
     fd = os.open(provisorio, os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -5727,14 +6228,34 @@ def estado_de_socio_limpio(est):
             and all(isinstance(v, list) and len(v) in (2, 3) for v in ids.values())
             and isinstance(por_salir, list) and all(
                 isinstance(s, dict) and isinstance(s.get("socio"), dict)
-                and entero(s["socio"].get("numero")) and isinstance(s.get("id"), str)
+                and entero(s["socio"].get("numero"))
+                # (0.9: lo cifrado no deja ver su id: está adentro)
+                and (isinstance(s.get("id"), str) or isinstance(s.get("cifrado"), str))
                 for s in por_salir)
             and isinstance(rotos, dict)
             and all(type(v) is int for v in rotos.values())):
         return None
-    return {"huella": est["huella"], "enviado": est["enviado"], "piso": est["piso"],
-            "vistos": dict(vistos), "traidos": list(traidos), "ids": dict(ids),
-            "por_salir": list(por_salir), "en_espera": en_espera, "rotos": dict(rotos)}
+    limpio = {"huella": est["huella"], "enviado": est["enviado"], "piso": est["piso"],
+              "vistos": dict(vistos), "traidos": list(traidos), "ids": dict(ids),
+              "por_salir": list(por_salir), "en_espera": en_espera, "rotos": dict(rotos)}
+    # (0.9) Lo del trato y del cifrado es optativo: una memoria de la 0.8 no lo trae.
+    charlas = est.get("charlas")
+    if isinstance(charlas, dict):
+        limpio["charlas"] = {
+            k: dict(v) for k, v in charlas.items()
+            if isinstance(k, str) and len(k) <= MAX_ID_DE_CHARLA and isinstance(v, dict)
+            and isinstance(v.get("estado"), str) and isinstance(v.get("ultimo"), str)
+            and v.get("de") in ("yo", "socio")
+            and v.get("cierre") in CIERRES_DE_CHARLA}
+    if isinstance(est.get("su_trato"), str) and _HUELLA_DE_TRATO.fullmatch(est["su_trato"]):
+        limpio["su_trato"] = est["su_trato"]
+    if est.get("fue_cifrado") is True:
+        limpio["fue_cifrado"] = True
+    trabados = est.get("trabados")
+    if isinstance(trabados, dict) and all(
+            isinstance(k, str) and type(v) is int for k, v in trabados.items()):
+        limpio["trabados"] = dict(list(trabados.items())[:MAX_A_MEDIO_LLEGAR])
+    return limpio
 
 
 def leer_correo_de_memoria(ruta):
@@ -5767,7 +6288,11 @@ class Socios:
     claves, lo que sale firmado hacia la carpeta compartida y lo que llega. 'probar',
     'verificar', 'ensayar' y la consola no arman ninguno: no leen ni escriben nada de esto."""
 
-    def __init__(self, ruta, declarados, buzon, avisar=lambda texto: None, ahora=None):
+    def __init__(self, ruta, declarados, buzon, avisar=lambda texto: None, ahora=None,
+                 trato=None, papeles=None):
+        # (0.9) trato: el trato entre socios del programa (o None); papeles: el papel que
+        # hace cada socio vigilado. Con eso se sigue cada conversación (ver 'charlas').
+        self.trato, self.papeles = trato, dict(papeles or {}) if trato is not None else {}
         self.ruta = os.path.abspath(ruta)
         self.raiz = os.path.dirname(self.ruta)
         self.archivo = os.path.basename(ruta)
@@ -5865,8 +6390,47 @@ class Socios:
         for socio, ficha in self.fichas.items():
             huella = huella_de_clave(ficha["clave"])
             est = estados.get(socio) or {}
+            # (0.9) Clave cifrada y sin biblioteca: con ese socio no se manda ni se mira ni
+            # se entrega. NUNCA se baja a "firmado": lo que se le envíe queda anotado.
+            if ficha.get("cifrado") and biblioteca_de_cifrado() is None:
+                anotados = len(est.get("en_espera") or []) + len(est.get("por_salir") or [])
+                self.avisar(
+                    f"la clave con {socio} es CIFRADA y en esta PC "
+                    f"{que_pasa_con_el_cifrado()}. {como_instalar_cifrado()}  y corré de "
+                    f"nuevo. Mientras tanto no mando ni entrego nada con {socio} (y nada "
+                    "sale sin cifrar)" + (
+                        f". Ya hay {cuantos_mensajes(anotados)} para {socio} "
+                        f"{'anotado' if anotados == 1 else 'anotados'} que NO "
+                        f"{'salió' if anotados == 1 else 'salieron'}" if anotados else ""))
+                continue
+            # El pestillo: si con este socio ya se usó una clave cifrada y ahora la ficha
+            # trae una sin cifrar que nadie pidió con --sin-cifrar (un archivo de claves
+            # viejo que volvió solo), no se sigue.
+            if est.get("fue_cifrado") and not ficha.get("cifrado") \
+                    and not ficha.get("sin_cifrar_a_pedido"):
+                self.avisar(
+                    f"OJO: con {socio} los mensajes iban CIFRADOS y la clave cargada ahora "
+                    "es sin cifrar, sin que nadie lo haya pedido (¿se restauró una copia "
+                    f"vieja de {os.path.basename(archivo_de(self.ruta, 'socios.json'))}?). "
+                    f"No mando ni entrego nada con {socio}. Para volver a cifrar:  "
+                    f"{self.orden_de('cifrar', socio)}   (y si de verdad querés seguir sin "
+                    f"cifrar:  {self.orden_de('renovar', socio)} --sin-cifrar)")
+                continue
+            if not ficha.get("cifrado"):
+                # (0.9) Un renglón por corrida: que no se crea cifrado lo que no lo está.
+                # (Va acá, después del pestillo: si con este socio no se manda nada, no se
+                # dice que los mensajes "van" de ninguna manera.)
+                self.avisar(
+                    f"con {socio} los mensajes van firmados pero SIN cifrar (quien ve la "
+                    f"carpeta compartida los lee). Para cifrarlos:  "
+                    f"{self.orden_de('cifrar', socio)}")
             if est.get("huella") == huella:
                 self.listos.add(socio)
+                if bool(est.get("fue_cifrado")) != bool(ficha.get("cifrado")):
+                    cambio = True
+                    est.pop("fue_cifrado", None)
+                    if ficha.get("cifrado"):
+                        est["fue_cifrado"] = True
                 if not ficha.get("estrenado"):
                     por_estrenar.append(socio)
                 if est.get("en_espera"):
@@ -5888,6 +6452,33 @@ class Socios:
                     "quedaban por salir o esperando tu si con la clave anterior se "
                     "descartan (con la clave nueva ya no valen)")
             estados[socio] = estado_nuevo_de_socio(huella, est.get("en_espera") or [])
+            if ficha.get("cifrado"):
+                estados[socio]["fue_cifrado"] = True
+            # (0.9) Las conversaciones del trato no desaparecen con la clave, y las que
+            # no tenían nada en el aire siguen con la clave nueva. Las que tenían un
+            # mensaje del socio esperando el si, o uno mío sin salir (los dos se descartan
+            # con la clave vieja), quedan a la vista como cortadas.
+            charlas = est.get("charlas") or {}
+            if charlas:
+                sin_salir = {s["socio"]["numero"] for s in est.get("por_salir") or []}
+                cortadas = 0
+                for charla in charlas.values():
+                    if not charla.get("cierre") and (
+                            charla.get("espera") is not None
+                            or charla.get("de") == "yo" and charla.get("numero") in sin_salir):
+                        charla["cierre"] = "cortada"
+                        cortadas += 1
+                    charla.pop("espera", None)
+                    charla.pop("numero", None)  # (los números de la clave vieja ya no dicen nada)
+                estados[socio]["charlas"] = charlas
+                if cortadas:
+                    self.avisar(
+                        f"la clave con {socio} cambió: "
+                        f"{'1 conversación tenía' if cortadas == 1 else f'{cortadas} conversaciones tenían'}"
+                        " un mensaje por salir o esperando tu si, que con la clave nueva "
+                        f"ya no vale: {'quedó cortada' if cortadas == 1 else 'quedaron cortadas'}"
+                        ". Tu socio no se entera solo: avisale. Para verlas:  "
+                        f"{orden_para_esta_carpeta()} buzon {para_pegar(self.archivo)}")
             self.tocado = self.tocado or bool(est.get("en_espera"))
             self.listos.add(socio)
             por_estrenar.append(socio)
@@ -5991,20 +6582,268 @@ class Socios:
         self.borradores.append((socio, borrador))
         self.tocado = True
 
-    def numerar(self, socio, est, borrador):
-        """Le pone el número que sigue y la firma, y lo deja "por salir"."""
+    def sellar(self, socio, est, borrador, numero):
+        """El ÚNICO lugar donde un borrador se vuelve un sobre que puede salir: según la
+        clave de ese socio, cifrado o firmado. Con clave cifrada no hay otro camino: si
+        falta la biblioteca, SinBiblioteca, y nunca firma en su lugar. Si el trato vigila a
+        ese socio, el sobre lleva además la huella del trato y mi papel."""
         ficha = self.fichas[socio]
-        est["enviado"] += 1
-        sobre = dict(borrador, mate_buzon=VERSION_DE_SOBRE_DE_SOCIO,
-                     socio={"huella": est["huella"], "lado": ficha["lado"],
-                            "numero": est["enviado"]})
+        quien = {"huella": est["huella"], "lado": ficha["lado"], "numero": numero}
+        papel = self.papeles.get(socio)
+        if papel is not None:
+            borrador = dict(borrador, trato=self.trato.huella, papel=self.trato.otro(papel))
+        if ficha.get("cifrado"):
+            return cifrar_sobre(borrador, ficha["clave"], quien)
+        sobre = dict(borrador, mate_buzon=VERSION_DE_SOBRE_DE_SOCIO, socio=quien)
         sobre["firma"] = firma_de_sobre(sobre, ficha["clave"], ficha["lado"])
+        return sobre
+
+    def numerar(self, socio, est, borrador):
+        """Le pone el número que sigue y lo sella (firmado o cifrado), y lo deja "por
+        salir". Si es un mensaje del trato, acá se da el paso: se controla de nuevo contra
+        lo que la memoria dice AHORA de esa conversación (NoSeEntrega si ya no toca)."""
+        paso = None
+        if borrador["clase"] == "mensaje" and socio in self.papeles:
+            mensaje = borrador["mensaje"]
+            paso, problema = self.dar_paso(est, socio, mensaje["tipo"], mensaje["campos"],
+                                           "yo")
+            if problema:
+                raise NoSeEntrega(problema)
+        numero = est["enviado"] + 1
+        sobre = self.sellar(socio, est, borrador, numero)
+        est["enviado"] = numero
         est["por_salir"].append(sobre)
-        if sobre["clase"] == "mensaje":
+        if borrador["clase"] == "mensaje":
             ids = est["ids"]
-            ids[sobre["id"]] = [huella_de_mensaje(sobre["mensaje"]), sobre["de"]["agente"]]
+            ids[borrador["id"]] = [huella_de_mensaje(borrador["mensaje"]),
+                                   borrador["de"]["agente"]]
             while len(ids) > MAX_IDS_ENVIADOS:
                 del ids[next(iter(ids))]
+        if paso is not None:
+            self.anotar_paso(est, paso, mio=borrador["id"], numero=numero)
+
+    # ── las conversaciones del trato (0.9) ──
+    # est["charlas"][número de pedido] = {"estado", "ultimo", "de": "yo"|"socio", "inicio",
+    # "cuando", "numero", y según el caso "mio" (el id de lo último que mandé), "espera"
+    # (el número del sobre del socio que espera el si), "cierre" y "motivo"}.
+    def id_de_charla(self, socio, mensaje):
+        """El número de pedido (el 'id' del trato) de ese mensaje ({"tipo", "campos"}), o
+        None si ese socio no está vigilado, el mensaje no es del trato o no lo trae bien."""
+        if socio not in self.papeles or not isinstance(mensaje, dict) \
+                or mensaje.get("tipo") not in self.trato.tipos \
+                or not isinstance(mensaje.get("campos"), dict):
+            return None
+        valor = mensaje["campos"].get(self.trato.campo)
+        if isinstance(valor, str) and valor.strip() and len(valor) <= MAX_ID_DE_CHARLA \
+                and not no_se_ve_o_engana(valor):
+            return valor
+        return None
+
+    def dar_paso(self, est, socio, tipo, campos, quien, charla=...):
+        """Si ese mensaje se puede mandar ahora en su conversación: (el paso, None); si
+        no, (None, por qué). quien: "yo" o "socio". No cambia nada: el paso se anota
+        aparte (anotar_paso). charla: la ficha de esa conversación, si no es la de est."""
+        trato = self.trato
+        id = campos.get(trato.campo)
+        if not (isinstance(id, str) and id.strip()) or len(id) > MAX_ID_DE_CHARLA:
+            return None, (f"el {trato.campo} de {tipo} tiene que ser un texto de hasta "
+                          f"{MAX_ID_DE_CHARLA} letras (es lo que une los mensajes de una "
+                          "conversación)")
+        charlas = est.get("charlas") or {}
+        if charla is ...:
+            charla = charlas.get(id)
+        papel = self.papeles[socio] if quien == "socio" else trato.otro(self.papeles[socio])
+        cual = f"el {trato.campo} {texto_ajeno(id, MAX_ID_DE_CHARLA)}"
+        if charla is None:
+            estado = trato.inicio
+            abiertas = sum(1 for c in charlas.values()
+                           if not c.get("cierre") and c.get("inicio") == quien)
+            if abiertas >= MAX_CHARLAS_ABIERTAS:
+                return None, (f"ya hay {MAX_CHARLAS_ABIERTAS} conversaciones abiertas "
+                              f"empezadas por {'vos' if quien == 'yo' else 'tu socio'}, que "
+                              "es el tope. Las que ya no van a seguir (un mensaje que se "
+                              "perdió, una cotización que nadie confirmó) se cierran con:  "
+                              f"{self.orden_de('cerrar', socio)} {trato.campo.upper()}   (o "
+                              "con --todas en vez del número; 'buzon' las muestra)")
+        else:
+            estado = charla["estado"]
+            if charla.get("cierre") == "rechazado":
+                return None, (f"{cual} quedó rechazado: para seguir hace falta otro "
+                              f"{trato.campo}")
+            if charla.get("cierre") == "cortada":
+                return None, (f"{cual} se cortó cuando cambió la clave (tenía un mensaje "
+                              f"en el aire): para seguir hace falta otro {trato.campo}")
+            if charla.get("cierre") == "cerrada":
+                return None, (f"{cual} se cerró a mano (con 'socio cerrar'): para seguir "
+                              f"hace falta otro {trato.campo}")
+            if quien == "yo" and charla.get("espera") is not None:
+                # (el si humano vale: no se contesta lo que el dueño todavía no aprobó)
+                return None, (f"no se puede mandar {tipo}: {charla['ultimo']} de "
+                              f"{texto_ajeno(id, MAX_ID_DE_CHARLA)} todavía espera tu si")
+        sigue = trato.paso(estado, papel, tipo, campos)
+        if sigue is None:
+            return None, trato.donde_esta(id, estado)
+        return {"id": id, "estado": sigue, "ultimo": tipo, "de": quien,
+                "inicio": charla.get("inicio", quien) if charla else quien}, None
+
+    def anotar_paso(self, est, paso, mio=None, numero=None, espera=None):
+        """Deja anotado ese paso en la conversación (la fecha es la de esta máquina y solo
+        se muestra: no decide nada)."""
+        charlas = est.setdefault("charlas", {})
+        ficha = {"estado": paso["estado"], "ultimo": paso["ultimo"], "de": paso["de"],
+                 "inicio": paso["inicio"], "cuando": f"{datetime.date.today():%d/%m}"}
+        if numero is not None:
+            ficha["numero"] = numero
+        if mio is not None:
+            ficha["mio"] = mio
+        if espera is not None:
+            ficha["espera"] = espera
+        elif paso["estado"] in self.trato.final:
+            ficha["cierre"] = "terminó"
+        charlas[paso["id"]] = ficha
+        podar_charlas(charlas)
+        self.tocado = True
+
+    def problema_de_paso(self, socio, mensaje, en_cola=()):
+        """Por qué ese mensaje ({"tipo", "campos"}) no se le puede mandar AHORA a ese
+        socio según el trato, o None. Cuenta lo que esta corrida ya tiene para mandarle (lo
+        anotado sin salir, los borradores y lo que está en la cola): cada uno da su paso."""
+        est = self.estado.get(socio) or {}
+        id = mensaje["campos"].get(self.trato.campo)
+        charla = (est.get("charlas") or {}).get(id) if isinstance(id, str) else None
+        previos = list(est.get("en_espera") or []) + [b for s, b in self.borradores
+                                                      if s == socio]
+        previos = [b["mensaje"] for b in previos
+                   if isinstance(b, dict) and b.get("clase") == "mensaje"
+                   and isinstance(b.get("mensaje"), dict)] + list(en_cola)
+        for previo in previos:
+            if not isinstance(previo.get("campos"), dict) \
+                    or previo["campos"].get(self.trato.campo) != id:
+                continue
+            paso, problema = self.dar_paso(est, socio, previo.get("tipo"), previo["campos"],
+                                           "yo", charla)
+            if paso is not None:
+                charla = paso
+        return self.dar_paso(est, socio, mensaje["tipo"], mensaje["campos"], "yo", charla)[1]
+
+    def faltan_antes(self, socio, numero):
+        """¿Falta llegar algún número de ese socio más chico que ese? (un hueco entre los
+        ya vistos: un mensaje que se atrasó, o que alguien retuvo en la carpeta)"""
+        est = self.estado[socio]
+        piso = est["piso"]
+        vistos = sum(1 for n in est["vistos"] if piso < int(n) < numero)
+        return vistos < numero - piso - 1
+
+    def llego(self, socio, paso, numero):
+        """Un mensaje del trato de ese socio quedó esperando el si: su conversación avanza
+        (el orden no depende de cuándo conteste el dueño) y queda "espera tu si"."""
+        self.anotar_paso(self.estado[socio], paso, numero=numero, espera=numero)
+
+    def se_entrega(self, socio, numero):
+        """El dueño dijo que si a ese pendiente: su conversación deja de esperar (el agente
+        que lo recibe ya puede mandar el paso que sigue). Devuelve el pedido, o None."""
+        for id, charla in (self.estado[socio].get("charlas") or {}).items():
+            if charla.get("espera") == numero and not charla.get("cierre"):
+                del charla["espera"]
+                self.tocado = True
+                return id
+        return None
+
+    def entregado(self, socio, id):
+        """Ese mensaje ya lo atendió el agente: si con él se llegó a un final, terminó."""
+        charla = (self.estado[socio].get("charlas") or {}).get(id)
+        if charla and not charla.get("cierre") and charla["estado"] in self.trato.final:
+            charla["cierre"] = "terminó"
+            self.tocado = True
+
+    def cerrar_charla(self, socio, id, motivo, numero=None, terminada=False):
+        """La conversación de un mensaje que no se atendió queda "rechazado" (de este lado;
+        el otro la cierra cuando le llega el aviso). id: el pedido; o, con numero, la que
+        esperaba el si de ese sobre. Una conversación ya cerrada no cambia (terminada:
+        salvo la que "terminó" con un mensaje MÍO que resulta que el socio no atendió)."""
+        charlas = self.estado[socio].setdefault("charlas", {})
+        if id is None and numero is not None:
+            id = next((k for k, c in charlas.items() if c.get("espera") == numero), None)
+        if id is None or socio not in self.papeles:
+            return False
+        charla = charlas.get(id)
+        if charla is None:
+            charla = charlas[id] = {"estado": self.trato.inicio, "ultimo": "?",
+                                    "de": "socio", "inicio": "socio"}
+        elif charla.get("cierre") and not (terminada and charla["cierre"] == "terminó"):
+            return False
+        charla.pop("espera", None)
+        charla["cierre"], charla["motivo"] = "rechazado", texto_ajeno(motivo, 120)
+        charla["cuando"] = f"{datetime.date.today():%d/%m}"
+        podar_charlas(charlas, id)  # (también acá: una ficha nueva no saltea el tope)
+        self.tocado = True
+        return True
+
+    def cerrar_por_aviso(self, socio, id_de_sobre, motivo, codigo=None, espera_el_si=None):
+        """El socio avisa (autenticado) que no atendió un mensaje mío. Qué conversación se
+        cierra lo decide MI registro, nunca lo que repite el aviso: tiene que ser lo último
+        que mandé en una conversación que no avanzó después: una abierta, o una que para
+        mí había "terminado" justamente con ese mensaje (el último del trato lo mandé yo y
+        el socio no lo atendió: no terminó, quedó rechazada en los dos lados). Si no, no
+        cambia nada. espera_el_si: el número del aviso, si quedó esperando el si (el
+        programa todavía no se enteró: 'buzon' lo dice)."""
+        for id, charla in (self.estado[socio].get("charlas") or {}).items():
+            if charla.get("mio") == id_de_sobre and charla.get("de") == "yo" \
+                    and charla.get("cierre") in (None, "terminó") \
+                    and isinstance(id_de_sobre, str):
+                if not self.cerrar_charla(socio, id, CIERRES_POR_AVISO.get(
+                        codigo if isinstance(codigo, str) else "", motivo), terminada=True):
+                    return False
+                charla.pop("aviso", None)
+                if espera_el_si is not None:
+                    charla["aviso"] = espera_el_si
+                return True
+        return False
+
+    def sigue_trabado(self, socio, numero):
+        """Un mensaje del socio que no es el paso que toca porque "falta uno anterior": se
+        lo espera, pero no para siempre. Devuelve True mientras lleve menos de un día (del
+        reloj de esta máquina) en la carpeta compartida; después, False: se rechaza."""
+        trabados = self.estado[socio].setdefault("trabados", {})
+        ahora, desde = int(self.ahora()), trabados.get(str(numero))
+        if desde is None:
+            if len(trabados) < MAX_A_MEDIO_LLEGAR:
+                trabados[str(numero)] = ahora
+                self.tocado = True
+            return True
+        if ahora - desde < ESPERA_DE_UN_ROTO:
+            return True
+        del trabados[str(numero)]
+        self.tocado = True
+        return False
+
+    def destrabar(self, socio, numero):
+        if (self.estado[socio].get("trabados") or {}).pop(str(numero), None) is not None:
+            self.tocado = True
+
+    def olvidar_charlas(self):
+        """Con --olvidar los agentes arrancan de cero, y con ellos las conversaciones del
+        trato de ESTE lado (si no, un pedido que el agente ya no recuerda no se podría
+        hacer de nuevo). Lo que esperaba el si deja de entregarse. El otro negocio no se
+        entera: si no hace lo mismo, rechaza lo que para él esté fuera de orden."""
+        cuantas = 0
+        for est in self.estado.values():
+            cuantas += len(est.get("charlas") or {})
+            est.pop("charlas", None)
+        if cuantas:
+            self.avisar(f"--olvidar: también se olvidan las conversaciones del trato con los "
+                        f"socios ({cuantas}). Tu socio no se entera: si un pedido ya lo "
+                        "conoce, lo va a rechazar por fuera de orden (para empezar de cero "
+                        "los dos, que corra una vez con --olvidar él también)")
+        return bool(cuantas)
+
+    def anotar_su_trato(self, socio, sobre):
+        """La huella del trato que trae lo último que mandó el socio (para 'buzon')."""
+        suyo = sobre.get("trato")
+        if isinstance(suyo, str) and _HUELLA_DE_TRATO.fullmatch(suyo) \
+                and self.estado[socio].get("su_trato") != suyo:
+            self.estado[socio]["su_trato"] = suyo
+            self.tocado = True
 
     def cerrar(self, correo):
         """Con el candado de la memoria tomado, justo antes de guardarla: numera y firma lo
@@ -6023,11 +6862,26 @@ class Socios:
                 continue
             if socio in self.listos and est and est.get("huella") == self.huella(socio):
                 est["en_espera"] = []
-                for borrador in cola:
+                for n, borrador in enumerate(cola):
                     try:
                         self.numerar(socio, est, borrador)
+                    except SinBiblioteca:
+                        # (la biblioteca dejó de estar: nada sale sin cifrar; queda anotado)
+                        est["en_espera"] = cola[n:][:MAX_EN_ESPERA]
+                        self.avisar(
+                            f"{cuantos_mensajes(len(cola) - n)} para {socio} NO "
+                            f"salió: la clave es CIFRADA y {que_pasa_con_el_cifrado()}. "
+                            f"Queda anotado. {como_instalar_cifrado()}")
+                        break
+                    except NoSeEntrega as e:
+                        self.avisar(
+                            f"OJO: un mensaje para {socio} ("
+                            f"{texto_ajeno(borrador['mensaje'].get('tipo', '?'), 60)}) NO "
+                            f"sale: el trato ya no lo deja ({e})")
                     except (ValueError, RecursionError, TypeError, KeyError):
-                        self.avisar(f"un mensaje para {socio} no se pudo firmar y no sale")
+                        self.avisar(f"un mensaje para {socio} no se pudo "
+                                    f"{'cifrar' if self.fichas[socio].get('cifrado') else 'firmar'}"
+                                    " y no sale")
                 continue
             if est is None:
                 est = estados[socio] = {"en_espera": []}
@@ -6045,11 +6899,18 @@ class Socios:
                 "puede mandar (lo dice el aviso de más arriba). "
                 f"{'Sale' if len(cola) == 1 else 'Salen'} cuando eso esté resuelto")
 
-    def dejar(self, carpeta, sobre):
-        """Escribe un sobre firmado en mi carpeta de la compartida: primero en un
-        provisorio y después con su nombre. Se escribe una sola vez y nunca se cambia."""
-        corto = hashlib.sha256(sobre["id"].encode("utf-8", "replace")).hexdigest()[:8]
-        final = os.path.join(carpeta, f"{sobre['socio']['numero']:08d}-{corto}.json")
+    def dejar(self, carpeta, sobre, socio=None):
+        """Escribe un sobre ya sellado en mi carpeta de la compartida: primero en un
+        provisorio y después con su nombre. Se escribe una sola vez y nunca se cambia.
+        socio: a quién va. Si su clave es CIFRADA, acá solo pasa un sobre cifrado: algo con
+        firma o con el mensaje a la vista no se escribe (ni en el provisorio)."""
+        if socio is not None and self.fichas[socio].get("cifrado") \
+                and partes_de_sobre_cifrado(sobre) is None:
+            return False
+        try:
+            final = os.path.join(carpeta, nombre_de_sobre(sobre))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return False
         provisorio = f"{final[:-len('.json')]}.{os.getpid()}-{secrets.token_hex(4)}.json.tmp"
         try:
             crudo = json.dumps(sobre, ensure_ascii=True, indent=1,
@@ -6076,7 +6937,11 @@ class Socios:
             return False
         version, firma, de_quien = datos.get("mate_buzon"), datos.get("firma"), \
             datos.get("socio")
-        if type(version) is not int or version != VERSION_DE_SOBRE_DE_SOCIO \
+        # (0.9) La otra clave pudo ser firmada o cifrada: vale la forma EXACTA de
+        # cualquiera de las dos, y nada más.
+        if partes_de_sobre_cifrado(datos) is not None:
+            pass
+        elif type(version) is not int or version != VERSION_DE_SOBRE_DE_SOCIO \
                 or not (isinstance(firma, str) and _FIRMA.fullmatch(firma)) \
                 or not isinstance(de_quien, dict) \
                 or set(de_quien) != {"huella", "lado", "numero"}:
@@ -6169,8 +7034,15 @@ class Socios:
             if carpetas is None:
                 continue
             quedan = []
+            cifrado = self.fichas[socio].get("cifrado")
             for sobre in pendientes:
-                if self.dejar(carpetas[0], sobre):
+                if cifrado and partes_de_sobre_cifrado(sobre) is None:
+                    # (no debería pasar: con una clave cifrada solo se anotan cifrados)
+                    salio = True
+                    self.avisar(f"OJO: un mensaje para {socio} estaba anotado SIN cifrar y "
+                                "la clave es cifrada: no sale. Mandalo de nuevo")
+                    continue
+                if self.dejar(carpetas[0], sobre, socio):
                     self.con_novedad.add(socio)
                     salio = True
                     self.deje[socio] = self.deje.get(socio, 0) + 1
@@ -6222,41 +7094,19 @@ class Socios:
         return False
 
     def autenticar(self, socio, datos, repetidas=False):
-        """Por qué eso NO es un sobre firmado por ese socio, o None si lo es. No usa ningún
-        dato del sobre antes de comprobar la firma, y el socio lo da la carpeta donde
-        apareció el archivo: la huella tiene que ser la suya."""
-        ficha = self.fichas[socio]
-        if repetidas:
-            return "trae claves repetidas (un sobre firmado no puede)"
-        if not isinstance(datos, dict):
-            return "no es un sobre de Mate"
-        version = datos.get("mate_buzon")
-        if type(version) is not int or version != VERSION_DE_SOBRE_DE_SOCIO:
-            return ("no es un sobre entre negocios (dice mate_buzon: "
-                    f"{texto_ajeno(version, 20)} y acá solo valen los firmados, que dicen "
-                    f"{VERSION_DE_SOBRE_DE_SOCIO})")
-        firma, de_quien = datos.get("firma"), datos.get("socio")
-        if not (isinstance(firma, str) and _FIRMA.fullmatch(firma)):
-            return "no trae firma"
-        if not isinstance(de_quien, dict) or set(de_quien) != {"huella", "lado", "numero"}:
-            return "no dice de qué socio es"
-        if de_quien["huella"] != huella_de_clave(ficha["clave"]):
-            return "está firmado con otra clave (no es la de este socio)"
-        if de_quien["lado"] != ("B" if ficha["lado"] == "A" else "A"):
-            return ("dice venir de mi propio lado: es un sobre de este programa que alguien "
-                    "devolvió")
-        numero = de_quien["numero"]
-        if type(numero) is not int or not 1 <= numero <= MAX_NUMERO_DE_SOBRE:
-            return "trae un número de orden imposible"
-        if demasiado_hondo(datos):
-            return "trae demasiadas cosas una adentro de otra"
-        try:
-            esperada = firma_de_sobre(datos, ficha["clave"], de_quien["lado"])
-        except (ValueError, RecursionError, TypeError):
-            return "no se puede comprobar su firma"
-        if not hmac.compare_digest(esperada, firma):
-            return "la firma no es válida (no lo escribió tu socio, o alguien lo cambió)"
-        return None
+        """Por qué eso NO es un sobre de ese socio (firmado o cifrado, según su clave), o
+        None si lo es. Ver abrir_sobre."""
+        return self.abrir_sobre(socio, datos, repetidas)[0]
+
+    def abrir_sobre(self, socio, datos, repetidas=False):
+        """(por qué no, None) o (None, el sobre) de lo que apareció en la carpeta de ese
+        socio. No usa ningún dato del sobre antes de comprobarlo, y el socio lo da la
+        carpeta donde apareció el archivo: la huella tiene que ser la suya. El MODO lo
+        decide la clave cargada, nunca lo que diga el sobre:
+        - clave sin cifrar: solo vale un sobre firmado (mate_buzon 2);
+        - clave cifrada: solo vale uno cifrado (mate_buzon 3). Uno sin cifrar se rechaza
+          aunque traiga una firma hecha con esa clave. SinBiblioteca si no se puede abrir."""
+        return sobre_de_socio(self.fichas[socio], datos, repetidas)
 
     def rechazar(self, socio, crudo, motivo, local=None, avisar=True):
         """Algo de ese socio que no se entrega: va a 'rechazados' (la carpeta LOCAL del
@@ -6294,7 +7144,9 @@ class Socios:
         carpetas = self.carpetas(socio)
         if carpetas is None:
             return
-        candidatos, otros, ocupados, de_otra_clave = [], 0, 0, 0
+        if self.fichas[socio].get("cifrado") and biblioteca_de_cifrado() is None:
+            return  # (sin con qué abrir no se mira nada: ni se rechaza ni se borra)
+        candidatos, otros, ocupados, de_otra_clave, repetidos = [], 0, 0, 0, 0
         su_lado = "B" if self.fichas[socio]["lado"] == "A" else "A"
         try:
             with os.scandir(carpetas[1]) as hay:
@@ -6367,7 +7219,10 @@ class Socios:
             if not isinstance(datos, dict) or "mate_buzon" not in datos:
                 otros += 1
                 continue
-            motivo = self.autenticar(socio, datos, repetidas)
+            try:
+                motivo, sobre = self.abrir_sobre(socio, datos, repetidas)
+            except SinBiblioteca:
+                return
             if motivo and self.es_de_otra_clave(socio, datos, su_lado, repetidas):
                 de_otra_clave += 1  # (se deja donde está: ver arriba)
                 continue
@@ -6376,11 +7231,13 @@ class Socios:
                 self.rechazar(socio, crudo, f"el archivo {base}: {motivo}")
                 self.por_borrar.append(ruta)
                 continue
-            numero, marca = datos["socio"]["numero"], datos["firma"][:16]
+            datos = sobre  # (de acá en más, el sobre ya abierto)
+            numero, marca = datos["socio"]["numero"], marca_de_sobre(datos)
             visto = est["vistos"].get(str(numero))
             if visto == marca:
                 self.por_borrar.append(ruta)  # repetido: el mismo sobre, otra vez
                 self.tocado = True
+                repetidos += 1
                 continue
             if visto is not None:
                 self.rechazar(socio, crudo, (
@@ -6400,8 +7257,17 @@ class Socios:
             if clave not in siguen:
                 del rotos[clave]
                 self.tocado = True
-        if esperando or otros or ocupados or de_otra_clave:
+        if esperando or otros or ocupados or de_otra_clave or repetidos:
             self.con_novedad.add(socio)
+        if repetidos:
+            # (0.9) No se entrega dos veces, y se dice: antes se borraba sin una palabra.
+            uno = repetidos == 1
+            self.avisar_una_vez(("repetidos", socio), (
+                f"en la carpeta compartida con {socio} había "
+                f"{'1 archivo que repite' if uno else f'{repetidos} archivos que repiten'} "
+                f"un mensaje que ya había llegado (una copia, o algo que la sincronización "
+                f"revivió): no se {'entrega' if uno else 'entregan'} de nuevo, "
+                f"{'lo' if uno else 'los'} borro de ahí"))
         if de_otra_clave:
             uno = de_otra_clave == 1
             self.avisar_una_vez(("otra clave", socio), (
@@ -6413,7 +7279,10 @@ class Socios:
                 f"{'se entrega' if uno else 'se entregan'} en la corrida siguiente:  "
                 f"{self.orden_de('aceptar', socio)}   Si la renovaste VOS, tu socio "
                 f"todavía no la aceptó: lo que mandó con la clave vieja no vale (lo saca su "
-                "programa cuando la acepte, y le avisa)"))
+                "programa cuando la acepte, y le avisa)"
+                + (" Si la clave nueva es CIFRADA, tu socio necesita Mate 0.9 o más nuevo y "
+                   "la biblioteca de cifrado para aceptarla."
+                   if self.fichas[socio].get("cifrado") else "")))
         if ocupados:
             self.avisar_una_vez(("ocupados", socio), (
                 f"en la carpeta compartida con {socio} hay "
@@ -6440,7 +7309,7 @@ class Socios:
         est = self.estado[socio]
         numero = sobre["socio"]["numero"]
         self.con_novedad.add(socio)
-        est["vistos"][str(numero)] = sobre["firma"][:16]
+        est["vistos"][str(numero)] = marca_de_sobre(sobre)
         if pendiente and numero not in est["traidos"]:
             est["traidos"].append(numero)
         if len(est["vistos"]) > MAX_VISTOS:  # se olvidan los más viejos, y sube el piso
@@ -6499,6 +7368,13 @@ class Socios:
         - lo que es de una clave que ya no se usa (se renovó, o se quitó el socio) se
           descarta con aviso."""
         carpeta = self.carpeta_de_pendientes()
+        if not os.path.lexists(carpeta):
+            # (no hay carpeta: ningún pendiente tiene su archivo. Solo si la del buzón, o
+            # la del programa, se ven: una carpeta que ahora no se alcanza no es eso)
+            if es_carpeta_de_verdad(self.buzon.carpeta) or (
+                    not os.path.lexists(self.buzon.carpeta) and os.path.isdir(self.raiz)):
+                self.sin_archivo({})
+            return []
         if not es_carpeta_de_verdad(carpeta):
             return []
         de_quien = {huella_de_clave(f["clave"]): s for s, f in self.fichas.items()}
@@ -6506,6 +7382,8 @@ class Socios:
             nombres = sorted(os.listdir(carpeta))
         except OSError:
             return []
+        self.sin_archivo({(de_quien.get(f.group(1)), int(f.group(2)))
+                          for f in map(_PENDIENTE_DE_SOCIO.fullmatch, nombres) if f})
         esperan, viejos = [], 0
         for nombre in nombres:
             forma = _PENDIENTE_DE_SOCIO.fullmatch(nombre)
@@ -6535,9 +7413,41 @@ class Socios:
                         f"{self.buzon.donde_van_los_rechazados()})")
         return esperan
 
+    def sin_archivo(self, estan):
+        """(0.9) Un mensaje que esperaba el si y cuyo archivo de 'pendientes' ya no está
+        (lo borraron a mano, o un antivirus): no se puede mostrar ni entregar. Antes quedaba
+        "esperando tu si" para siempre, sin preguntar nunca. Ahora sale de la cuenta, su
+        conversación queda rechazada y se avisa. estan: los (socio, número) con archivo."""
+        for socio in sorted(self.listos):
+            est = self.estado.get(socio) or {}
+            faltan = [n for n in est.get("traidos") or [] if (socio, n) not in estan]
+            if not faltan:
+                continue
+            cerradas = 0
+            for numero in faltan:
+                est["traidos"].remove(numero)
+                cerradas += self.cerrar_charla(
+                    socio, None, "se perdió el archivo que esperaba tu si", numero=numero)
+            self.tocado = True
+            self.con_novedad.add(socio)
+            uno = len(faltan) == 1
+            self.avisar(
+                f"OJO: {cuantos_mensajes(len(faltan))} de {socio} que "
+                f"{'esperaba' if uno else 'esperaban'} tu si ya no "
+                f"{'está' if uno else 'están'} en "
+                f"{os.path.join(os.path.basename(self.buzon.carpeta), 'pendientes')} "
+                "(alguien borró el archivo, o lo sacó el antivirus): no se "
+                f"{'puede' if uno else 'pueden'} mostrar ni entregar"
+                + (f", y {'su conversación quedó RECHAZADA' if cerradas == 1 else f'{cerradas} conversaciones quedaron RECHAZADAS'}"
+                   " de tu lado" if cerradas else "")
+                + ". Tu socio no se entera solo: avisale, y si hacía falta que lo mande de "
+                "nuevo" + (" (con otro número de pedido)" if cerradas else ""))
+
     def releer(self, socio, numero, ruta):
-        """El sobre de ese pendiente, con la firma comprobada DE NUEVO: lo que está en
-        'pendientes' es un archivo de esta máquina, y alguien lo pudo cambiar. NoSeEntrega
+        """El sobre de ese pendiente, comprobado (y, si va cifrado, abierto) DE NUEVO y una
+        sola vez: de este mismo objeto salen lo que ve el dueño y lo que recibe el agente.
+        Lo que está en 'pendientes' es un archivo de esta máquina (si la clave es cifrada,
+        sigue cifrado ahí), y alguien lo pudo cambiar. NoSeEntrega
         si no es el mismo que llegó; OSError si ahora no se puede abrir."""
         with abrir_sin_seguir(ruta) as f:
             crudo = f.read(MAX_SOBRE + 1)
@@ -6547,13 +7457,16 @@ class Socios:
             datos, repetidas = json_de_sobre(crudo)
         except (ValueError, RecursionError):
             raise NoSeEntrega("ya no se entiende")
-        motivo = self.autenticar(socio, datos, repetidas)
+        try:
+            motivo, sobre = self.abrir_sobre(socio, datos, repetidas)
+        except SinBiblioteca:
+            raise OSError("falta la biblioteca de cifrado")  # (ahora no se puede abrir)
         if motivo:
             raise NoSeEntrega(motivo)
         marca = self.estado[socio]["vistos"].get(str(numero))
-        if datos["socio"]["numero"] != numero or marca not in (None, datos["firma"][:16]):
+        if sobre["socio"]["numero"] != numero or marca not in (None, marca_de_sobre(sobre)):
             raise NoSeEntrega("no es el mismo sobre que llegó con ese número")
-        return datos
+        return sobre
 
     def resuelto(self, socio, numero, ruta, entregado=True):
         """Ese pendiente ya no espera: se entregó (o se resolvió sin entregar). El número
@@ -6688,6 +7601,59 @@ class Socios:
         return renglones
 
 
+def sobre_de_socio(ficha, datos, repetidas=False):
+    """Lo de Socios.abrir_sobre, con la ficha de ese socio en la mano (lo usa también la
+    orden 'buzon', que solo mira)."""
+    if repetidas:
+        return "trae claves repetidas (un sobre firmado no puede)", None
+    if not isinstance(datos, dict):
+        return "no es un sobre de Mate", None
+    version = datos.get("mate_buzon")
+    su_lado = "B" if ficha["lado"] == "A" else "A"
+    if ficha.get("cifrado"):
+        if type(version) is int and version == VERSION_DE_SOBRE_DE_SOCIO:
+            return ("llegó sin cifrar y con este socio todo va cifrado (dice mate_buzon: 2 "
+                    "y con esta clave solo valen los cifrados, que dicen 3)"), None
+        if type(version) is not int or version != VERSION_DE_SOBRE_CIFRADO:
+            return ("no es un sobre cifrado entre negocios (dice mate_buzon: "
+                    f"{texto_ajeno(version, 20)} y con esta clave solo valen los cifrados, "
+                    f"que dicen {VERSION_DE_SOBRE_CIFRADO})"), None
+        if partes_de_sobre_cifrado(datos) is None:
+            return "no tiene la forma de un sobre cifrado de Mate", None
+        if datos["socio"]["huella"] != huella_de_clave(ficha["clave"]):
+            return "está cifrado con otra clave (no es la de este socio)", None
+        if datos["socio"]["lado"] != su_lado:
+            return ("dice venir de mi propio lado: es un sobre de este programa que alguien "
+                    "devolvió"), None
+        return abrir_sobre_cifrado(datos, ficha["clave"])
+    if type(version) is not int or version != VERSION_DE_SOBRE_DE_SOCIO:
+        return ("no es un sobre entre negocios (dice mate_buzon: "
+                f"{texto_ajeno(version, 20)} y acá solo valen los firmados, que dicen "
+                f"{VERSION_DE_SOBRE_DE_SOCIO})"), None
+    firma, de_quien = datos.get("firma"), datos.get("socio")
+    if not (isinstance(firma, str) and _FIRMA.fullmatch(firma)):
+        return "no trae firma", None
+    if not isinstance(de_quien, dict) or set(de_quien) != {"huella", "lado", "numero"}:
+        return "no dice de qué socio es", None
+    if de_quien["huella"] != huella_de_clave(ficha["clave"]):
+        return "está firmado con otra clave (no es la de este socio)", None
+    if de_quien["lado"] != su_lado:
+        return ("dice venir de mi propio lado: es un sobre de este programa que alguien "
+                "devolvió"), None
+    numero = de_quien["numero"]
+    if type(numero) is not int or not 1 <= numero <= MAX_NUMERO_DE_SOBRE:
+        return "trae un número de orden imposible", None
+    if demasiado_hondo(datos):
+        return "trae demasiadas cosas una adentro de otra", None
+    try:
+        esperada = firma_de_sobre(datos, ficha["clave"], de_quien["lado"])
+    except (ValueError, RecursionError, TypeError):
+        return "no se puede comprobar su firma", None
+    if not hmac.compare_digest(esperada, firma):
+        return "la firma no es válida (no lo escribió tu socio, o alguien lo cambió)", None
+    return None, datos
+
+
 def avisos_de_socios(programa):
     """Lo que conviene saber antes de correr un programa con socios (avisos, no errores):
     un agente que recibe mensajes de otro negocio y además consulta a la IA le pasa a la IA
@@ -6695,6 +7661,15 @@ def avisos_de_socios(programa):
     avisos = []
     agentes = {s[2]: s for s in programa if s[0] == "agente"}
     con_ia = {nombre for nombre, s in agentes.items() if _nombra(s, {"consultar_ia"})}
+    trato, papeles = trato_y_papeles(programa)
+    if trato is not None:
+        for s in programa:
+            if s[0] == "usar_socio" and s[2] not in papeles and s[4] is None:
+                avisos.append(
+                    f"el trato tiene pasos (el 'contrato conversacion' con 'entre') y el "
+                    f"socio {s[2]} no dice qué papel hace: con él Mate no vigila el orden "
+                    f"de los mensajes ni compara el trato. Para que lo haga:  usar socio "
+                    f"{s[2]} como {trato.entre[1]}   (o como {trato.entre[0]})")
 
     def les_puede_pasar(nombre):
         """Los agentes que consultan a la IA y a los que ese agente nombra (les manda o
@@ -7495,6 +8470,270 @@ class Entorno:
 # ───────────────────────────── Intérprete ─────────────────────────────
 
 
+def _literal_de_contrato(nodo):
+    """El valor escrito a mano de un 'contrato conversacion' (mapas, listas, textos...)."""
+    tipo, renglon, *datos = nodo
+    if tipo in ("str", "num", "bool"):
+        return datos[0]
+    if tipo == "nada":
+        return None
+    if tipo == "lista":
+        return [_literal_de_contrato(item) for item in datos[0]]
+    if tipo == "mapa":
+        mapa = {clave: _literal_de_contrato(valor) for clave, valor in datos[0]}
+        if len(mapa) == len(datos[0]):
+            return mapa
+        raise ErrorMate("el contrato de conversación tiene un campo repetido", renglon,
+                        familia="contrato")
+    raise ErrorMate("el contrato de conversación lleva valores escritos a mano", renglon,
+                    familia="contrato")
+
+
+def _numero_fijo(v):
+    """Ese valor escrito de una sola manera (1000.0 es 1000), para la huella del trato."""
+    if type(v) is float and v.is_integer() and abs(v) < 2 ** 53:
+        return int(v)
+    if isinstance(v, list):
+        return [_numero_fijo(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _numero_fijo(x) for k, x in v.items()}
+    return v
+
+
+class Trato:
+    """El trato entre dos NEGOCIOS (0.9): el 'contrato conversacion' que trae 'entre'. Dice
+    los dos papeles, y el orden permitido de los mensajes entre ellos: quién manda qué,
+    después de qué, y dónde termina. Se controla entero al cargar (sin vueltas: siempre se
+    llega a un final), y 'correr' lo vigila al mandar y al recibir. Su HUELLA (un resumen
+    de los mensajes y de los pasos) viaja en cada sobre: si los dos negocios no tienen el
+    mismo trato, se nota en el primer mensaje.
+
+        contrato conversacion {
+            id: "pedido", entre: ["comprador", "proveedor"],
+            inicio: "nuevo", final: ["confirmado"],
+            pasos: [ { estado: "nuevo", origen: "comprador", mensaje: "Pedido",
+                       sigue: "pedido" }, ... ]
+        }"""
+
+    @classmethod
+    def del_programa(cls, programa, mensajes=None, reglas=None):
+        """El trato de ese programa, o None si no declara ninguno. ErrorMate si está mal.
+        mensajes y reglas: los ya cargados (en la consola); si no, salen del programa."""
+        contratos = [s for s in programa if s[0] == "contrato_conversacion"]
+        if len(contratos) != 1 or not es_trato_entre_socios(contratos[0]):
+            return None  # (dos contratos es un error que dice ContratoConversacion)
+        if mensajes is None:
+            mensajes = {s[2]: s[3] for s in programa if s[0] == "mensaje"}
+            reglas = {s[2]: s[5] for s in programa if s[0] == "mensaje"}
+        _, linea, expresion = contratos[0]
+        return cls(_literal_de_contrato(expresion), mensajes, reglas or {}, linea)
+
+    def __init__(self, datos, mensajes, reglas, linea):
+        def invalido(motivo):
+            raise ErrorMate(f"contrato de conversación entre socios: {motivo}", linea,
+                            familia="contrato")
+
+        def nombre(v):
+            return isinstance(v, str) and bool(v.strip()) and len(v) <= 60 \
+                and not no_se_ve_o_engana(v)
+
+        if not isinstance(datos, dict) or set(datos) != {"id", "entre", "inicio", "final",
+                                                         "pasos"}:
+            invalido("se espera un mapa con id, entre, inicio, final y pasos (ni más ni "
+                     "menos)")
+        self.linea = linea
+        self.campo, self.inicio = datos["id"], datos["inicio"]
+        entre, final, pasos = datos["entre"], datos["final"], datos["pasos"]
+        if not nombre(self.campo) or not nombre(self.inicio):
+            invalido("id e inicio tienen que ser textos no vacíos")
+        if not isinstance(entre, list) or len(entre) != 2 or entre[0] == entre[1] \
+                or not all(isinstance(p, str) and _NOMBRE_DE_CAMPO.fullmatch(p) for p in entre):
+            invalido("'entre' lleva los DOS papeles, con nombres distintos de una palabra, "
+                     'por ejemplo: entre: ["comprador", "proveedor"]')
+        self.entre = list(entre)
+        if not isinstance(final, list) or not final or not all(nombre(f) for f in final) \
+                or len(set(final)) != len(final):
+            invalido("'final' lleva la lista de los estados donde la conversación termina, "
+                     'por ejemplo: final: ["confirmado", "sin_stock"] (al menos uno)')
+        self.final = list(final)
+        if not isinstance(pasos, list) or not pasos:
+            invalido("pasos tiene que ser una lista con los pasos")
+        obligatorios = {"estado", "origen", "mensaje", "sigue"}
+        self.pasos, self.de_estado, self.tipos = [], {}, set()
+        for paso in pasos:
+            if (not isinstance(paso, dict) or not obligatorios <= set(paso)
+                    or set(paso) - obligatorios - {"campos", "destino"}
+                    or not all(nombre(paso[k]) for k in obligatorios)):
+                invalido("cada paso lleva estado, origen, mensaje y sigue (y, si hace "
+                         "falta, campos). No lleva 'evento': entre negocios los mensajes "
+                         "se mandan con 'enviar'")
+            estado, origen, tipo, sigue = (paso[k] for k in ("estado", "origen", "mensaje",
+                                                             "sigue"))
+            if origen not in self.entre:
+                invalido(f"en el paso de '{estado}', el origen '{origen}' no es ninguno de "
+                         f"los dos papeles ({self.entre[0]} y {self.entre[1]})")
+            if "destino" in paso and paso["destino"] != self.otro(origen):
+                invalido(f"en el paso de '{estado}', el destino solo puede ser el otro "
+                         f"papel ({self.otro(origen)}); se puede sacar")
+            if tipo not in mensajes:
+                invalido(f"en el paso de '{estado}', '{tipo}' no es un mensaje declarado")
+            declarado = {c: (de_que, opcional) for c, de_que, opcional in mensajes[tipo]}
+            if declarado.get(self.campo) != ("texto", False):
+                invalido(f"'{tipo}' debe declarar '{self.campo}' como texto obligatorio (es "
+                         "lo que une los mensajes de una misma conversación)")
+            campos = paso.get("campos", {})
+            if not isinstance(campos, dict) or set(campos) - set(declarado):
+                invalido(f"campos desconocidos en el paso de '{tipo}'")
+            if not all(type(v) in (str, bool, int, float) for v in campos.values()):
+                invalido(f"los 'campos' del paso de '{tipo}' llevan valores simples "
+                         "escritos a mano (un texto, un número, verdadero o falso)")
+            alternativas = [p for p in self.de_estado.get(estado, ()) if p["mensaje"] == tipo]
+            if any(all(igual(campos[k], otro["campos"][k])
+                       for k in campos.keys() & otro["campos"].keys())
+                   for otro in alternativas):
+                invalido(f"pasos ambiguos en '{estado}' para '{tipo}'")
+            nuevo = {"estado": estado, "origen": origen, "mensaje": tipo, "sigue": sigue,
+                     "campos": dict(campos)}
+            self.pasos.append(nuevo)
+            self.de_estado.setdefault(estado, []).append(nuevo)
+            self.tipos.add(tipo)
+        # "rechazado" es de Mate: así queda una conversación cuando un mensaje no se atendió.
+        nombres = set(self.de_estado) | set(self.final) | {self.inicio} \
+            | {p["sigue"] for p in self.pasos}
+        if "rechazado" in nombres:
+            invalido("'rechazado' es un nombre reservado (así anota Mate la conversación "
+                     "de un mensaje que no se atendió): ponele otro nombre a ese estado")
+        if self.inicio not in self.de_estado:
+            invalido("el estado inicial no tiene pasos")
+        for estado, salidas in self.de_estado.items():
+            if estado in self.final:
+                invalido(f"'{estado}' es un final y tiene pasos: en un final la "
+                         "conversación termina")
+            if len({p["origen"] for p in salidas}) > 1:
+                invalido(f"en '{estado}' pueden mandar los dos ({self.entre[0]} y "
+                         f"{self.entre[1]}): en cada estado le toca a uno solo, así no se "
+                         "cruzan dos mensajes")
+        for paso in self.pasos:
+            sigue = paso["sigue"]
+            if sigue not in self.de_estado and sigue not in self.final:
+                invalido(f"el estado '{sigue}' no tiene salida: no tiene pasos y no está "
+                         "en 'final' (la conversación quedaría trabada ahí)")
+            if sigue in self.de_estado and self.turno(sigue) == paso["origen"]:
+                invalido(f"después de {paso['mensaje']} (en '{paso['estado']}') le vuelve "
+                         f"a tocar a {paso['origen']} (en '{sigue}'): entre negocios los "
+                         "mensajes van de a uno por vez, alternando. Juntá los dos en un "
+                         "solo mensaje o poné la respuesta del otro en el medio")
+        # Todo se alcanza desde el inicio, y no hay vueltas: siempre se llega a un final.
+        alcanzados, por_ver = {self.inicio}, [self.inicio]
+        while por_ver:
+            for paso in self.de_estado.get(por_ver.pop(), ()):
+                if paso["sigue"] not in alcanzados:
+                    alcanzados.add(paso["sigue"])
+                    por_ver.append(paso["sigue"])
+        sueltos = sorted((set(self.de_estado) | set(self.final)) - alcanzados)
+        if sueltos:
+            invalido(f"al estado '{sueltos[0]}' no se llega nunca desde el inicio "
+                     f"('{self.inicio}'): sacalo, o agregá el paso que lleva a él")
+        en_camino, listos = set(), set()
+        pila = [(self.inicio, iter(self.de_estado.get(self.inicio, ())))]
+        en_camino.add(self.inicio)
+        while pila:
+            estado, quedan = pila[-1]
+            paso = next(quedan, None)
+            if paso is None:
+                en_camino.discard(estado)
+                listos.add(estado)
+                pila.pop()
+                continue
+            sigue = paso["sigue"]
+            if sigue in en_camino:
+                invalido(f"los pasos dan una vuelta (de '{estado}' se vuelve a '{sigue}'): "
+                         "una conversación entre negocios no puede dar vueltas sin fin. "
+                         "Si hace falta repetir (otra cotización), poné estados aparte "
+                         "con un tope")
+            if sigue not in listos:
+                en_camino.add(sigue)
+                pila.append((sigue, iter(self.de_estado.get(sigue, ()))))
+        self.huella = self._huella(mensajes, reglas)
+        self.huella_corta = huella_corta_de_trato(self.huella)
+
+    def _huella(self, mensajes, reglas):
+        """32 letras que salen de la declaración de los mensajes del trato (campos, tipos y
+        reglas; también de los mensajes que esos traen adentro) y de los pasos. No dependen
+        de los comentarios, de los espacios ni del orden en que está escrito."""
+        tipos, por_ver = {}, sorted(self.tipos)
+        while por_ver:
+            tipo = por_ver.pop()
+            if tipo in tipos or tipo not in mensajes:
+                continue
+            tipos[tipo] = []
+            for campo, de_que, opcional in sorted(mensajes[tipo]):
+                tipos[tipo].append([campo, de_que, bool(opcional), _numero_fijo(
+                    (reglas.get(tipo) or {}).get(campo) or {})])
+                base = de_que
+                while base.startswith("lista de "):
+                    base = base[len("lista de "):]
+                por_ver.append(base)
+        pasos = sorted(([p["estado"], p["origen"], p["mensaje"], p["sigue"],
+                         _numero_fijo(p["campos"])] for p in self.pasos),
+                       key=lambda p: json.dumps(p, sort_keys=True, ensure_ascii=True))
+        crudo = json.dumps(
+            {"v": 1, "tipos": tipos,
+             "contrato": {"id": self.campo, "entre": sorted(self.entre),
+                          "inicio": self.inicio, "final": sorted(self.final),
+                          "pasos": pasos}},
+            sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+        return hashlib.sha256(b"mate-trato-1\n" + crudo.encode("ascii")).hexdigest()[:32]
+
+    def otro(self, papel):
+        return self.entre[1] if papel == self.entre[0] else self.entre[0]
+
+    def turno(self, estado):
+        """A quién le toca mandar en ese estado (None en un final)."""
+        salidas = self.de_estado.get(estado)
+        return salidas[0]["origen"] if salidas else None
+
+    def manda(self, papel):
+        """Los mensajes que ese papel manda en algún paso, en el orden de los pasos."""
+        return list(dict.fromkeys(p["mensaje"] for p in self.pasos if p["origen"] == papel))
+
+    def que_toca(self, estado):
+        """Los mensajes que se pueden mandar en ese estado, en el orden de los pasos."""
+        return list(dict.fromkeys(p["mensaje"] for p in self.de_estado.get(estado, ())))
+
+    def paso(self, estado, origen, tipo, campos):
+        """El estado que sigue si en ese estado ese papel manda ese mensaje (con esos
+        campos), o None si el trato no lo deja."""
+        for paso in self.de_estado.get(estado, ()):
+            if paso["origen"] == origen and paso["mensaje"] == tipo and all(
+                    igual(campos.get(c), v) for c, v in paso["campos"].items()):
+                return paso["sigue"]
+        return None
+
+    def donde_esta(self, id, estado):
+        """"el pedido A-17 está en 'pedido' y ahí le toca a proveedor mandar Cotizacion"."""
+        cual = f"el {self.campo} {texto_ajeno(id, MAX_ID_DE_CHARLA)}"
+        if estado in self.final:
+            return f"{cual} ya terminó (quedó en '{estado}')"
+        return (f"{cual} está en '{estado}' y ahí le toca a {self.turno(estado)} mandar "
+                f"{' o '.join(self.que_toca(estado))}")
+
+    def no_lo_manda(self, tipo, socio, papel_del_socio):
+        mio = self.otro(papel_del_socio)
+        return (f"el trato no tiene ningún paso donde {mio} (este programa) le mande "
+                f"'{tipo}' a {papel_del_socio} ({socio}). Lo que {mio} manda es: "
+                f"{', '.join(self.manda(mio)) or 'nada'}")
+
+
+def huella_corta_de_trato(huella):
+    """La huella del trato como se compara por teléfono: 8 cifras, "4821-9130" (otro
+    formato que el número de control de la clave, para no confundirlos)."""
+    if not (isinstance(huella, str) and _HUELLA_DE_TRATO.fullmatch(huella)):
+        return "ninguna"
+    cifras = f"{int(huella, 16) % 10 ** 8:08d}"
+    return f"{cifras[:4]}-{cifras[4:]}"
+
+
 class ContratoConversacion:
     """Transiciones declaradas, con estado independiente para cada ID de charla."""
 
@@ -7506,25 +8745,10 @@ class ContratoConversacion:
         if len(contratos) > 1:
             raise ErrorMate("solo se admite un contrato de conversación por programa", contratos[1][1],
                             familia="contrato")
+        if es_trato_entre_socios(contratos[0]):
+            return None  # (0.9) el trato entre dos negocios: lo lleva la clase Trato
         _, linea, expresion = contratos[0]
-
-        def literal(nodo):
-            tipo, renglon, *datos = nodo
-            if tipo in ("str", "num", "bool"):
-                return datos[0]
-            if tipo == "nada":
-                return None
-            if tipo == "lista":
-                return [literal(item) for item in datos[0]]
-            if tipo == "mapa":
-                mapa = {clave: literal(valor) for clave, valor in datos[0]}
-                if len(mapa) == len(datos[0]):
-                    return mapa
-                raise ErrorMate("el contrato de conversación tiene un campo repetido", renglon,
-                                familia="contrato")
-            raise ErrorMate("el contrato de conversación lleva valores escritos a mano", renglon,
-                            familia="contrato")
-
+        literal = _literal_de_contrato
         return cls(literal(expresion), mensajes, agentes, linea)
 
     def __init__(self, datos, mensajes, agentes, linea):
@@ -7688,6 +8912,8 @@ class Interprete:
         self.charla_de_buzon = {}  # número de conversación de acá -> su id entre programas
         self.id_de_buzon = {}  # número del mensaje que llegó del buzón -> el id de su sobre
         self.charla_de_socio = {}  # número de conversación de acá -> el socio con quien es
+        self.trato = None  # (0.9) el trato entre socios: los pasos y la huella
+        self.papeles = {}  # ...y el papel que hace cada socio vigilado
         self.sin_dueno = False  # ya no hay quién conteste el "¿Lo entrego?" (0.8)
         self._armados = {}  # lo que ya está armado para correr (ver 'armar_bloque')
         self._nativas()
@@ -8986,6 +10212,12 @@ class Interprete:
         contrato = ContratoConversacion.del_programa(programa, self.mensajes, self.agentes)
         if contrato is not None:
             self.contrato_conversacion = contrato
+        trato = Trato.del_programa(programa, self.mensajes, self.reglas)
+        if trato is not None:
+            self.trato = trato
+        if self.trato is not None:
+            self.papeles.update({s[2]: s[4] for s in programa if s[0] == "usar_socio"
+                                 and s[4] in self.trato.entre})
 
     def agente_de_otro(self, nombre, archivo, programa, carpeta, tipos=(),
                        solo_responde=False):
@@ -9551,7 +10783,35 @@ class Interprete:
         contrato = self.contrato_conversacion
         if contrato and msg.tipo in contrato.tipos:
             raise ErrorMate(EN_EL_CONTRATO.format(n=msg.tipo), linea, familia="contrato")
-        self.para_el_buzon(msg, dest, linea)
+        self.revisar_paso(dest, msg, self.para_el_buzon(msg, dest, linea), linea)
+
+    def revisar_paso(self, dest, msg, datos, linea):
+        """(0.9) Si el trato vigila a ese socio: ¿mi papel manda ese mensaje, y le toca
+        ahora en esa conversación? El error sale en el renglón del 'enviar' (o del
+        'responder'), antes de que nada salga. 'probar', 'ensayar' y la consola no llevan
+        la cuenta de las conversaciones: ahí solo se mira que mi papel mande ese mensaje."""
+        papel = self.papeles.get(dest.socio) if dest.socio is not None else None
+        trato = self.trato
+        if trato is None or papel is None:
+            return
+        if msg.tipo not in trato.manda(trato.otro(papel)):
+            raise ErrorMate(trato.no_lo_manda(msg.tipo, dest.nombre, papel), linea,
+                            familia="contrato")
+        socios = self.buzon.socios if self.buzon is not None else None
+        if socios is None:
+            return
+        en_cola = []
+        for _, otro, previo, _ in self.cola:
+            if otro is dest and isinstance(previo, Registro) and previo.tipo in trato.tipos:
+                try:
+                    en_cola.append(self._a_json(previo))
+                except (ErrorMate, ValueError, RecursionError, TypeError):
+                    pass
+        problema = socios.problema_de_paso(dest.socio, datos, en_cola)
+        if problema:
+            raise ErrorMate(problema if problema.startswith("no se puede mandar") else
+                            f"el trato no deja mandar {msg.tipo} ahora: {problema}", linea,
+                            clase="falla", familia="contrato")
 
     def sale_al_buzon(self, rem, dest, msg, conversacion, respuesta_a):
         """Le tocó salir a un mensaje para otro programa: queda anotado "por salir". Sale
@@ -9690,7 +10950,7 @@ class Interprete:
             return e
 
         try:
-            revisar_sobre(sobre, hasta=VERSION_DE_SOBRE_DE_SOCIO)
+            revisar_sobre(sobre, hasta=VERSION_DE_SOBRE_CIFRADO)
         except NoSeEntrega as e:
             raise no(f"lo que mandó {socio}: {e}")
         falla, mensaje = sobre["clase"] == "falla", sobre["mensaje"]
@@ -9728,7 +10988,32 @@ class Interprete:
             if msg is None or dest is None or AL_FALLAR not in dest.manejadores:
                 dest = None  # (no hay 'al fallar' que lo atienda: es solo un aviso)
             return {"falla": True, "tipo": visto, "msg": msg, "dest": dest,
-                    "motivo": motivo}
+                    "motivo": motivo, "codigo": codigo}
+        # (0.9) Si el trato vigila a este socio: primero, que los dos tengan el MISMO
+        # trato (su huella viaja en el sobre). Los avisos de falla no pasan por acá, para
+        # que el aviso de "tenés el trato distinto" llegue.
+        trato, papel = self.trato, self.papeles.get(socio)
+        if trato is not None and papel is not None:
+            suyo, su_papel = sobre.get("trato"), sobre.get("papel")
+            if suyo is None and su_papel is None:
+                # (No es "el trato distinto": no manda NINGUNA huella. Los archivos pueden
+                # ser iguales; lo que falta es el 'como' del otro lado, o su Mate es viejo.)
+                raise no(f"tu socio {socio} no manda la huella del trato, así que no se "
+                         "puede comparar con la tuya ni seguir los pasos. No quiere decir "
+                         "que los trato.mate sean distintos: a su 'usar socio' le falta el "
+                         f"'como {trato.otro(papel)}', o su Mate es anterior a la 0.9. Que "
+                         "lo agregue (o actualice Mate) y lo mande de nuevo", "sin_trato")
+            if not (isinstance(suyo, str) and _HUELLA_DE_TRATO.fullmatch(suyo)) \
+                    or not hmac.compare_digest(suyo, trato.huella):
+                raise no(f"tu socio tiene el trato distinto: vos tenés la huella "
+                         f"{trato.huella_corta} y él manda {huella_corta_de_trato(suyo)}. "
+                         "Comparen trato.mate: tiene que ser el mismo archivo en los dos "
+                         "negocios", "trato")
+            if su_papel is not None and su_papel != papel:
+                raise no(f"los dos dicen ser {trato.otro(papel)} en el trato: tu socio "
+                         f"{socio} tiene que ser {papel} (lo dice tu 'usar socio {socio} "
+                         f"como {papel}'), y su programa dice otra cosa. Uno de los dos "
+                         "tiene el 'como' al revés", "trato")
         if tipo not in socios.declarados.get(socio, ()):
             raise no(f"no acepto '{visto}' de {socio} (no está en el 'acepta' de ese "
                      "socio)", "no_acepto")
@@ -9744,7 +11029,59 @@ class Interprete:
             campo = next((c for c, _, _ in self.mensajes.get(tipo, ())
                           if f"{tipo}.{c} " in dicho or f"'{c}'" in dicho), None)
             raise no(f"{visto} de {socio} no cumple el contrato: {dicho}", "contrato", campo)
-        return {"falla": False, "tipo": tipo, "msg": msg, "dest": quienes[0]}
+        que = {"falla": False, "tipo": tipo, "msg": msg, "dest": quienes[0]}
+        if trato is None or papel is None:
+            return que
+        # ...y después, el paso: ¿es lo que tocaba en esa conversación? (se nombran el
+        # tipo, el pedido y los estados; nunca los campos)
+        est, numero = socios.estado[socio], sobre["socio"]["numero"]
+        id = msg.campos.get(trato.campo)
+        if not isinstance(id, str) or not id.strip() or len(id) > MAX_ID_DE_CHARLA:
+            raise no(f"{visto} de {socio}: el {trato.campo} tiene que ser un texto de hasta "
+                     f"{MAX_ID_DE_CHARLA} letras", "contrato", trato.campo)
+        charla = (est.get("charlas") or {}).get(id)
+        cual = f"el {trato.campo} {texto_ajeno(id, MAX_ID_DE_CHARLA)}"
+        if al_entregar:
+            if charla is None or charla.get("espera") != numero or charla.get("cierre"):
+                # (si la cerró el dueño con 'socio cerrar', al socio le vuelve el aviso de
+                # que no se atendió: así su lado también la cierra)
+                raise no(f"{visto} de {socio} esperaba tu si, pero su conversación ({cual}) "
+                         "se cerró mientras tanto: no se entrega",
+                         "descartado" if charla is not None and charla.get("espera") == numero
+                         and charla.get("cierre") == "cerrada" else None)
+            que["paso"] = {"id": id, "estado": charla["estado"], "ultimo": tipo}
+            return que
+        paso, problema = socios.dar_paso(est, socio, tipo, msg.campos, "socio")
+        if problema:
+            e = no(f"{visto} de {socio}: no era el paso que tocaba ({problema})", "orden")
+            # Un atraso no es una falta: si todavía falta llegar un número anterior de este
+            # socio, o hay algo de esa misma conversación esperando el si, se espera.
+            if charla is None and problema.startswith("ya hay "):
+                e.espera = (f"ya hay {MAX_CHARLAS_ABIERTAS} conversaciones abiertas "
+                            f"empezadas por {socio}, que es el tope. Cerrá las que ya no "
+                            f"van a seguir:  {socios.orden_de('cerrar', socio)} "
+                            f"{trato.campo.upper()}   (o --todas; 'buzon' las muestra)")
+            elif charla is not None and charla.get("espera") is not None \
+                    and not charla.get("cierre"):
+                e.espera = f"antes hay que contestar lo que espera tu si de {cual}"
+            elif socios.faltan_antes(socio, numero):
+                # (...pero no para siempre: si pasa un día y el anterior no llegó, se
+                # rechaza con su motivo, y el socio recibe el aviso)
+                if socios.sigue_trabado(socio, numero):
+                    e.espera = "falta que llegue un mensaje anterior de ese socio"
+            raise e
+        que["paso"] = paso
+        return que
+
+    def cerrar_charla_de(self, socio, sobre, codigo):
+        """Un mensaje del trato que se rechazó (con ese código) cierra su conversación de
+        este lado; del otro la cierra el aviso, cuando llega."""
+        socios = self.buzon.socios
+        if codigo is None or sobre.get("clase") != "mensaje":
+            return
+        id = socios.id_de_charla(socio, sobre.get("mensaje"))
+        if id is not None:
+            socios.cerrar_charla(socio, id, CIERRES_POR_RECHAZO.get(codigo, "se rechazó"))
 
     def falla_a_socio(self, socio, sobre, codigo, campo=None, de_agente=None):
         """Le avisa a ese socio que su mensaje no se atendió. Viaja firmado, y el motivo es
@@ -9766,13 +11103,26 @@ class Interprete:
         programa le acepta, queda en 'pendientes' esperando el si. Si no, se rechaza ya (y
         ahí sí se le avisa: se autenticó)."""
         socios = self.buzon.socios
+        socios.anotar_su_trato(socio, sobre)
         try:
             que = self.revisar_de_socio(socio, sobre)
         except NoSeEntrega as e:
+            if getattr(e, "espera", None):
+                # (0.9) No encaja TODAVÍA: se deja en la carpeta compartida, sin rechazar
+                # ni contestar, y se mira de nuevo en la próxima corrida.
+                socios.con_novedad.add(socio)
+                socios.avisar_una_vez(("espera", socio), (
+                    f"un mensaje de {socio} (el número {sobre['socio']['numero']}) todavía "
+                    f"no es el paso que toca: {e.espera}. Lo dejo en la carpeta compartida "
+                    "y lo miro de nuevo en la próxima corrida (si no se destraba, hablá "
+                    "con tu socio)"))
+                return
             socios.visto(socio, sobre)
+            socios.destrabar(socio, sobre["socio"]["numero"])
             socios.rechazar(socio, crudo, str(e))
             socios.por_borrar.append(ruta)
             self.falla_a_socio(socio, sobre, e.codigo, e.campo)
+            self.cerrar_charla_de(socio, sobre, e.codigo)
             if self.traza:
                 self.trazar(f"socios: no se entregó {texto_ajeno(str(e), LARGO_DE_MOTIVO)}")
             return
@@ -9780,12 +11130,21 @@ class Interprete:
             # Un aviso de falla que ningún 'al fallar' atiende no toca nada: se muestra.
             socios.visto(socio, sobre)
             socios.anotar_falla(socio, sobre["en_respuesta_a"], sobre["socio"]["numero"])
+            socios.cerrar_por_aviso(socio, sobre["en_respuesta_a"], que["motivo"],
+                                    que["codigo"])
             socios.por_borrar.append(ruta)
             self.avisar(f"tu socio {socio} avisa que no atendió {que['tipo']}: "
                         f"{que['motivo']}")
             return
-        if socios.a_pendientes(socio, sobre, crudo, ruta) and que["falla"]:
+        if not socios.a_pendientes(socio, sobre, crudo, ruta):
+            return
+        socios.destrabar(socio, sobre["socio"]["numero"])
+        if que["falla"]:
             socios.anotar_falla(socio, sobre["en_respuesta_a"], sobre["socio"]["numero"])
+            socios.cerrar_por_aviso(socio, sobre["en_respuesta_a"], que["motivo"],
+                                    que["codigo"], espera_el_si=sobre["socio"]["numero"])
+        elif que.get("paso"):
+            socios.llego(socio, que["paso"], sobre["socio"]["numero"])
 
     def preguntar_al_dueno(self, socio, sobre, que):
         """Muestra lo que mandó el socio, ENTERO y tal como lo va a recibir el agente, y
@@ -9797,7 +11156,9 @@ class Interprete:
             cuando = f"{datetime.datetime.fromisoformat(cuando):%d/%m/%Y %H:%M}"
         except (TypeError, ValueError):
             cuando = texto_ajeno(cuando, 30) if isinstance(cuando, str) else "sin fecha"
-        quien = f"{socio} (control {socios.control(socio)})"
+        # (0.9) Junto al control va cómo viajó: que no se crea cifrado lo que no lo está.
+        quien = (f"{socio} (control {socios.control(socio)}, "
+                 f"{'cifrado' if socios.fichas[socio].get('cifrado') else 'SIN cifrar'})")
         if que["falla"]:
             self.salida(f"{quien} avisa que NO atendió {valor_ajeno(que['msg'])}")
             self.salida(f"  Motivo: {que['motivo']}.")
@@ -9807,6 +11168,14 @@ class Interprete:
             self.salida(f"{quien} te manda {valor_ajeno(que['msg'])}")
         self.salida(f"  escrito el {cuando} según el reloj de tu socio. Lo recibe: "
                     f"{que['dest'].nombre}.")
+        paso = que.get("paso")
+        if paso is not None:  # (0.9) en qué paso del trato está esa conversación
+            trato = self.trato
+            sigue = trato.que_toca(paso["estado"])
+            self.salida(
+                f"  Trato: {trato.campo} {texto_ajeno(paso['id'], MAX_ID_DE_CHARLA)}: "
+                f"{que['tipo']}; " + (f"después te toca {' o '.join(sigue)}." if sigue else
+                                      f"con esto termina ('{paso['estado']}')."))
         if self.sin_dueno:
             return "despues"
         try:
@@ -9829,12 +11198,19 @@ class Interprete:
             # Lo cambiaron en 'pendientes' (o se rompió): no es lo que firmó el socio.
             socios.descartar(socio, numero, ruta, (
                 f"el mensaje {numero} de {socio} que esperaba tu si: {e}. No se entrega"))
+            if socios.cerrar_charla(socio, None, "lo que esperaba tu si ya no era lo que "
+                                    "llegó", numero=numero):
+                self.avisar(f"la conversación de ese mensaje de {socio} quedó RECHAZADA de "
+                            "tu lado. Tu socio no se entera solo: avisale (para seguir hace "
+                            "falta empezar otra)")
             return True
         try:
             que = self.revisar_de_socio(socio, sobre, al_entregar=True)
         except NoSeEntrega as e:
             socios.descartar(socio, numero, ruta, str(e))
             self.falla_a_socio(socio, sobre, e.codigo, e.campo)
+            socios.cerrar_charla(socio, None, CIERRES_POR_RECHAZO.get(
+                e.codigo, "ya no pasaba los controles"), numero=numero)
             return True
         if que["dest"] is None:
             socios.resuelto(socio, numero, ruta, entregado=False)
@@ -9850,6 +11226,8 @@ class Interprete:
                 f"{que['tipo']} de {socio} (el número {numero}): el dueño lo descartó"),
                 avisar=False)
             self.falla_a_socio(socio, sobre, "descartado", de_agente=dest.nombre)
+            socios.cerrar_charla(socio, None, CIERRES_POR_RECHAZO["descartado"],
+                                 numero=numero)
             self.salida("  No se entregó: queda en rechazados"
                         + (". Tu programa no se enteró del aviso: lo que esperaba esa "
                            "respuesta sigue esperando." if que["falla"]
@@ -9870,6 +11248,9 @@ class Interprete:
             self.id_de_buzon[self.cuenta["enviar"] + self.cuenta["preguntar"] + 1] \
                 = sobre["id"]
         esperado = self.cuenta["enviar"] + self.cuenta["preguntar"]
+        # (0.9) Con el si, la conversación deja de esperar: el agente que recibe esto ya
+        # puede mandar el paso que sigue. Si falla, queda rechazada.
+        charla = None if que["falla"] else socios.se_entrega(socio, numero)
         try:
             self.entregar(rem, dest, msg, pregunta=False, sobre=(conversacion, None))
         except ErrorMate as e:
@@ -9882,10 +11263,14 @@ class Interprete:
             socios.descartar(socio, numero, ruta, (
                 f"{que['tipo']} de {socio}: {dest.nombre} falló al atenderlo: {e.mensaje}"))
             self.falla_a_socio(socio, sobre, "fallo", de_agente=dest.nombre)
+            if charla is not None:
+                socios.cerrar_charla(socio, charla, CIERRES_POR_RECHAZO["fallo"])
             if e.clase == "limite":
                 raise
             return True
         socios.resuelto(socio, numero, ruta)
+        if charla is not None:
+            socios.entregado(socio, charla)
         self.vaciar_cola()  # lo que el agente contestó o mandó a raíz de este mensaje
         return True
 
@@ -10111,7 +11496,8 @@ class Interprete:
                         f"{dest.nombre} respondió {valor.tipo} a {rem.nombre}, pero "
                         f"{rem.nombre} no tiene 'al recibir {valor.tipo}'", renglon_respuesta)
                 if rem.ajeno is not None:  # la respuesta viaja a otro programa
-                    self.para_el_buzon(valor, rem, renglon_respuesta)
+                    self.revisar_paso(rem, valor, self.para_el_buzon(
+                        valor, rem, renglon_respuesta), renglon_respuesta)
         except ErrorMate as e:
             if pregunta:
                 anotar_paso(e, ("pregunta", dest.nombre, rem.nombre if rem else None, linea))
@@ -11482,7 +12868,11 @@ AGENTES Y MENSAJES
   tiene que tener exactamente un agente que lo reciba. Los mensajes van en un archivo
   aparte (trato.mate) que cada negocio trae con 'usar'. La clave del socio NO va en el
   programa: la carga la persona con la orden 'socio'. Lo que llega de un socio no se
-  entrega solo: Mate lo muestra y pregunta "¿Lo entrego?". Por eso lo que mueve plata o
+  entrega solo: Mate lo muestra y pregunta "¿Lo entrego?". (0.9) Si en trato.mate hay un
+  contrato conversacion {{ id, entre: ["comprador", "proveedor"], inicio, final, pasos }} y
+  el socio se declara con su papel (usar socio Proveedor como proveedor), Mate vigila el
+  orden: cada paso es {{ estado, origen, mensaje, sigue }} y los papeles se alternan. El
+  cifrado no se programa: depende de la clave que carga la persona. Por eso lo que mueve plata o
   stock tiene que controlarlo además el agente (que el pedido exista, que el total
   coincida, que no esté ya hecho). Los textos de un mensaje entre negocios son cortos
   (hasta 500 letras, 8 KB en total) y no se le pasan tal cual a consultar_ia().
@@ -11782,7 +13172,15 @@ AYUDA = {
               "y 'socio aceptar' del otro y no va nunca en el programa. Cada mensaje viaja "
               "firmado; lo que no trae la firma de ese socio no se entrega. Y lo que llega "
               "no toca nada solo: Mate lo muestra y pregunta \"¿Lo entrego?\", mensaje "
-              "por mensaje. No va cifrado: quien ve la carpeta compartida lo puede leer. "
+              "por mensaje. (0.9) Si la clave es CIFRADA, además viaja cifrado: quien ve la "
+              "carpeta compartida no lo puede leer. Hace falta el paquete 'cryptography' de "
+              "Python en las dos PC (py -m pip install cryptography); si falta, Mate no "
+              "manda ni entrega con ese socio, y nunca baja a sin cifrar por su cuenta. Una "
+              "clave sin cifrar se cambia por una cifrada con 'socio cifrar'. (0.9) Con "
+              "'usar socio Proveedor como proveedor' y un 'contrato conversacion' con "
+              "'entre' y 'pasos' en el archivo del trato, Mate vigila además el orden de "
+              "la conversación, y 'buzon' muestra en qué anda cada pedido (la que ya no va "
+              "a seguir se cierra con 'socio cerrar'). "
               "Para ensayarlo en una sola PC: la orden 'nuevo socio'",
               "# En comprador.mate iría, arriba:\n"
               "#     usar socio Proveedor acepta Cotizacion\n"
@@ -14901,17 +16299,23 @@ def texto_de_ayuda():
         "socio'):",
         "  usar socio Proveedor acepta Cotizacion   va en el programa: Proveedor queda como",
         "                           destino de 'enviar', y solo se le reciben esos mensajes.",
-        "                           Viajan firmados por una carpeta que comparten los dos, y",
-        "                           lo que llega no se entrega sin tu si",
+        "                           Viajan firmados (y cifrados, si la clave es cifrada) por",
+        "                           una carpeta que comparten los dos, y lo que llega no se",
+        "                           entrega sin tu si",
         "  nuevo socio              arma el ensayo en esta PC: dos negocios, la carpeta que",
         "                           comparten y los pasos para copiar",
         "  socio invitar comprador.mate Proveedor   genera la clave de ese socio y dice cómo",
         "                           pasársela (en un pendrive, o dictada). Del otro lado:",
         "                           socio aceptar proveedor.mate Cliente. Para cambiarla,",
-        "                           socio renovar; para sacarla, socio quitar. Si la",
+        "                           socio renovar; para pasar a una cifrada, socio cifrar;",
+        "                           para sacarla, socio quitar. Si la",
         "                           carpeta compartida cambió de lugar (el pendrive tiene",
         "                           otra letra), sin tocar la clave:",
         "                           socio carpeta comprador.mate Proveedor --carpeta=F:\\Compartida",
+        "  socio cerrar comprador.mate Proveedor A-17   cierra de tu lado la conversación",
+        "                           de ese pedido, que ya no va a seguir (un mensaje que se",
+        "                           perdió, una cotización que nadie confirmó); con --todas,",
+        "                           todas las abiertas. 'buzon' las muestra",
         "",
         "Para sumar lo que Mate no trae (mirá 'ayuda python'):",
         '  usar python "ayudas.py"  va en el programa: trae las funciones de ese archivo de',
@@ -15738,7 +17142,7 @@ def preparar_compartida(carpeta):
 
 
 def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_terminal=None):
-    """La orden 'socio invitar|aceptar|renovar|quitar|carpeta programa.mate Socio'.
+    """La orden 'socio invitar|aceptar|renovar|cifrar|quitar|carpeta programa.mate Socio'.
     Devuelve el código de salida. entrada, oculto y es_terminal son para las pruebas: de dónde salen
     las respuestas, la clave tipeada, y si la pantalla es una ventana de verdad."""
     entrada = entrada or por_teclado
@@ -15748,25 +17152,39 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
         bajo = sin_tildes(a.lower())
         if bajo == "--dictar":
             opciones["dictar"] = True
+        elif bajo in ("--cifrado", "--cifrada"):
+            opciones["cifrado"] = True
+        elif bajo in ("--sin-cifrar", "--sin-cifrado"):
+            opciones["sin_cifrar"] = True
+        elif bajo in ("--todas", "--todos"):
+            opciones["todas"] = True
         elif bajo.startswith("--carpeta=") or bajo.startswith("--invitacion="):
             nombre, _, valor = a.partition("=")
             opciones[sin_tildes(nombre.lower())[2:]] = valor.strip().strip('"').strip("'")
         elif a.startswith("--"):
             avisar(f"'socio' no conoce la opción {a}. Las que hay son --carpeta=..., "
-                   "--invitacion=... y --dictar. (La clave nunca va en la orden.)")
+                   "--invitacion=..., --dictar, --cifrado, --sin-cifrar y (para 'socio "
+                   "cerrar') --todas. (La clave nunca va en la orden.)")
             return 2
         else:
             resto.append(a)
     que = sin_tildes(resto[0].lower()) if resto else ""
-    if que not in ("invitar", "aceptar", "renovar", "quitar", "carpeta") or len(resto) != 3:
+    if que not in ("invitar", "aceptar", "renovar", "cifrar", "quitar", "carpeta", "cerrar") \
+            or len(resto) < 3 or (len(resto) > 3 and que != "cerrar") \
+            or (opciones.get("todas") and que != "cerrar"):
         avisar("'socio' lleva qué hacer, el programa y el nombre del socio (el de su 'usar "
                f"socio'). Por ejemplo:\n  {orden} socio invitar comprador.mate Proveedor   "
                "(genera la clave y dice cómo pasársela)\n"
                f"  {orden} socio aceptar proveedor.mate Cliente     (carga la clave que te "
                f"pasó tu socio)\n  {orden} socio renovar comprador.mate Proveedor   (cambia "
-               f"la clave)\n  {orden} socio quitar comprador.mate Proveedor    (la saca)\n"
+               f"la clave)\n  {orden} socio cifrar comprador.mate Proveedor    (cambia "
+               "la clave por una CIFRADA: desde ahí los mensajes viajan cifrados)\n"
+               f"  {orden} socio quitar comprador.mate Proveedor    (la saca)\n"
                f"  {orden} socio carpeta comprador.mate Proveedor --carpeta=F:\\Compartida"
-               "   (cambia solo la carpeta compartida; la clave queda igual)")
+               "   (cambia solo la carpeta compartida; la clave queda igual)\n"
+               f"  {orden} socio cerrar comprador.mate Proveedor A-17   (cierra de tu lado "
+               "la conversación de ese pedido, que ya no va a seguir; --todas en vez del "
+               "pedido cierra todas las abiertas)")
         return 2
     ruta, problema = _ubicar(resto[1])
     if problema:
@@ -15778,7 +17196,8 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
         return 2
     programa, raiz = os.path.basename(ruta), os.path.dirname(os.path.abspath(ruta))
     try:
-        declarados = socios_declarados(analizar(leer_fuente(ruta), ruta))
+        analizado = analizar(leer_fuente(ruta), ruta)
+        declarados = socios_declarados(analizado)
     except OSError:
         avisar(f"no pude abrir {ruta}")
         return 2
@@ -15924,16 +17343,137 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
         return True
 
     def comparar_control(clave):
-        control = control_de_socio(clave)
-        mostrar(f"Número de control: {control}")
+        # (0.9) El control va SIEMPRE con el modo al lado: los dos tienen que ver lo mismo.
+        control, modo = control_de_socio(clave), modo_a_la_vista(clave)
+        mostrar(f"Número de control: {control} (clave {modo})"
+                + (". Tu socio necesita Mate 0.9 o más nuevo y la biblioteca de cifrado"
+                   if modo == "CIFRADA" else ""))
         mostrar(f"OBLIGATORIO: llamá a tu socio y comparen el número de control. Él tiene "
-                f"que ver {control} en su pantalla. Si ve otro número, alguien cambió la "
-                "clave en el camino: no la usen, y hagan 'socio renovar'.")
+                f"que ver {control} (clave {modo}) en su pantalla. Si ve otro número (u "
+                "otra palabra), alguien cambió la clave en el camino: no la usen, y hagan "
+                "'socio renovar'.")
 
-    def limites():
-        mostrar("Para tener en cuenta: los mensajes viajan firmados pero NO cifrados (quien "
-                "ve la carpeta compartida los puede leer), y nada de lo que mande tu socio "
-                "llega a un agente sin tu si.")
+    def limites(clave):
+        if es_clave_cifrada(clave):
+            mostrar("Para tener en cuenta: los mensajes viajan CIFRADOS (quien ve la carpeta "
+                    "compartida no los puede leer, pero sí ve cuántos hay, de qué lado y "
+                    "cuándo), los leen los dos negocios y quien tenga el archivo de claves "
+                    "de cualquiera de los dos, y nada de lo que mande tu socio llega a un "
+                    "agente sin tu si. Si en una de las dos PC falta la biblioteca de "
+                    "cifrado, Mate no manda ni entrega con este socio: nunca baja a sin "
+                    "cifrar por su cuenta.")
+            if biblioteca_de_cifrado() is None:
+                mostrar(f"OJO: en ESTA PC {que_pasa_con_el_cifrado()}: hasta arreglarlo, "
+                        f"con {socio} no se manda ni se entrega nada. "
+                        f"{como_instalar_cifrado()}")
+        else:
+            mostrar("Para tener en cuenta: los mensajes viajan firmados pero NO cifrados (quien "
+                    "ve la carpeta compartida los puede leer), y nada de lo que mande tu socio "
+                    "llega a un agente sin tu si. Para que viajen cifrados:  "
+                    f"{orden} socio cifrar {para_pegar(resto[1])} {socio}")
+
+    if que == "cerrar":
+        # (0.9) Cierra, de ESTE lado, conversaciones del trato que ya no van a seguir: un
+        # mensaje que se perdió, un socio que no contesta, una cotización que nadie
+        # confirmó. Sin esto quedaban abiertas para siempre (y hay un tope de abiertas).
+        # No toca la clave: cambia la memoria del programa, con su candado.
+        trato, papeles = trato_y_papeles(analizado)
+        pedidos, todas = resto[3:], bool(opciones.get("todas"))
+        if set(opciones) - {"todas"}:
+            avisar("'socio cerrar' no toca la clave ni la carpeta: lleva solo el pedido (o "
+                   "--todas). No hice nada")
+            return 2
+        if trato is None or socio not in papeles:
+            avisar(f"con {socio} Mate no sigue las conversaciones (el programa no tiene un "
+                   f"trato con pasos, o al 'usar socio {socio}' le falta el 'como'): no hay "
+                   "nada que cerrar")
+            return 1
+        ejemplo = f"{orden} socio cerrar {para_pegar(resto[1])} {socio}"
+        if bool(pedidos) == todas:
+            avisar(f"'socio cerrar' lleva el {trato.campo} de la conversación que querés "
+                   f"cerrar (uno o varios), o --todas. Por ejemplo:  {ejemplo} A-17   o   "
+                   f"{ejemplo} --todas   (las conversaciones abiertas las muestra:  {orden} "
+                   f"buzon {para_pegar(resto[1])})")
+            return 2
+        archivo_memoria = archivo_de(ruta, "memoria.json")
+
+        def las_de(est):
+            """(los pedidos abiertos que se pidió cerrar, el problema o None)"""
+            charlas = (est or {}).get("charlas") or {}
+            abiertas = [k for k, c in charlas.items() if not c.get("cierre")]
+            if todas:
+                return abiertas, None if abiertas else (
+                    f"no hay ninguna conversación abierta con {socio}: no hay nada que "
+                    "cerrar")
+            elegidas = []
+            for pedido in pedidos:
+                cual = pedido if pedido in charlas else next(
+                    (k for k in charlas if k.lower() == pedido.lower()), None)
+                if cual is None:
+                    return [], (
+                        f"no hay ninguna conversación con {socio} del {trato.campo} "
+                        f"'{texto_ajeno(pedido, MAX_ID_DE_CHARLA)}'. "
+                        + ("Las abiertas son: " + ", ".join(
+                            texto_ajeno(k, MAX_ID_DE_CHARLA) for k in abiertas[:20])
+                           + (", ..." if len(abiertas) > 20 else "") if abiertas else
+                           "No hay ninguna abierta") + ". No cerré nada")
+                if charlas[cual].get("cierre"):
+                    return [], (f"la conversación {texto_ajeno(cual, MAX_ID_DE_CHARLA)} con "
+                                f"{socio} ya estaba cerrada (lo muestra 'buzon'). No cerré "
+                                "nada")
+                if cual not in elegidas:
+                    elegidas.append(cual)
+            return elegidas, None
+
+        est = leer_correo_de_memoria(archivo_memoria)["socios"].get(socio)
+        elegidas, problema = las_de(est)
+        if problema:
+            avisar(problema)
+            return 1
+        con_si = sum(1 for k in elegidas if est["charlas"][k].get("espera") is not None)
+        mostrar(f"Conversaciones con {socio} que se cierran de tu lado ({len(elegidas)}): "
+                + ", ".join(texto_ajeno(k, MAX_ID_DE_CHARLA) for k in elegidas[:20])
+                + (", ..." if len(elegidas) > 20 else ""))
+        if not dijo_si(
+                f"Vas a cerrar {'esa conversación' if len(elegidas) == 1 else 'esas conversaciones'}"
+                f": de tu lado no {'sigue' if len(elegidas) == 1 else 'siguen'} más (para "
+                f"retomar hace falta otro {trato.campo}). Tu socio NO se entera solo: "
+                "avisale. Si después manda algo de una conversación cerrada, Mate lo "
+                "rechaza y a él le llega el aviso"
+                + (f". {cuantos_mensajes(con_si)} de {socio} que "
+                   f"{'esperaba' if con_si == 1 else 'esperaban'} tu si se "
+                   f"{'descarta' if con_si == 1 else 'descartan'} en la próxima corrida (de "
+                   "eso sí le llega el aviso)" if con_si else "")
+                + ". Escribí si para cerrar: "):
+            avisar("no cerré nada (hacía falta contestar si)")
+            return 1
+        candado = pedir_candado_de_memoria(ruta, avisar, "no cerré nada")
+        if candado is None:
+            return 1
+        try:
+            # (con el candado tomado se lee todo DE NUEVO, y se cambia eso)
+            try:
+                agentes = leer_memoria(archivo_memoria)[0]
+            except ErrorMate as e:
+                avisar(e.mensaje)
+                return 1
+            correo = leer_correo_de_memoria(archivo_memoria)
+            elegidas, problema = las_de(correo["socios"].get(socio))
+            if problema:
+                avisar(problema)
+                return 1
+            cerradas = cerrar_charlas_a_mano(correo["socios"][socio], set(elegidas))
+            problema = guardar_memoria(archivo_memoria, programa, agentes,
+                                       candado=candado, correo=correo)
+            if problema:
+                avisar(problema)
+                return 1
+        finally:
+            soltar_candado_de_memoria(candado, archivo_de(ruta, "memoria.candado"))
+        mostrar(f"Listo: {'cerré 1 conversación' if len(cerradas) == 1 else f'cerré {len(cerradas)} conversaciones'}"
+                f" con {socio}. Acordate de avisarle a tu socio. Para verlas:  {orden} buzon "
+                f"{para_pegar(resto[1])}")
+        return 0
 
     if que == "quitar":
         if existente is None:
@@ -16009,6 +17549,43 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
                     "(Con la orden 'buzon', tu socio ve qué números le faltan.)")
         return 0
 
+    # (0.9) El modo de la clave que se va a generar. Bajar de cifrado a sin cifrar no pasa
+    # nunca solo: hace falta pedirlo con --sin-cifrar (y el si).
+    era_cifrado = bool(existente and existente.get("cifrado"))
+    if opciones.get("cifrado") and opciones.get("sin_cifrar"):
+        avisar("--cifrado y --sin-cifrar no van juntas: elegí una. No hice nada")
+        return 2
+    if que == "cifrar":
+        if existente is None:
+            avisar(f"no hay ninguna clave cargada con {socio} para cifrar. Para generar la "
+                   f"primera (sale cifrada si está la biblioteca):  {orden} socio invitar "
+                   f"{para_pegar(resto[1])} {socio}")
+            return 1
+        if opciones.get("sin_cifrar"):
+            avisar("'socio cifrar' cambia la clave por una CIFRADA: no lleva --sin-cifrar. "
+                   "No hice nada")
+            return 2
+        if era_cifrado:
+            mostrar(f"Con {socio} los mensajes ya van cifrados (control "
+                    f"{control_de_socio(existente['clave'])}, clave CIFRADA): no cambié "
+                    f"nada. Para cambiar la clave por otra:  {orden} socio renovar "
+                    f"{para_pegar(resto[1])} {socio}")
+            return 0
+        que, opciones["cifrado"] = "renovar", True
+    if que in ("invitar", "renovar") and (que == "renovar") == (existente is not None):
+        hay_biblioteca = biblioteca_de_cifrado() is not None
+        if opciones.get("cifrado") and not hay_biblioteca:
+            avisar("para una clave CIFRADA hace falta la biblioteca de cifrado, y en esta "
+                   f"PC {que_pasa_con_el_cifrado()}. {como_instalar_cifrado()}  y corré "
+                   "esta orden de nuevo. No hice nada")
+            return 1
+        if era_cifrado and not opciones.get("sin_cifrar") and not hay_biblioteca:
+            avisar(f"con {socio} los mensajes van CIFRADOS y en esta PC "
+                   f"{que_pasa_con_el_cifrado()}: no genero una clave sin cifrar por mi cuenta. "
+                   f"{como_instalar_cifrado()}  y corré esta orden de nuevo. (Si de verdad "
+                   "acordaron dejar de cifrar, pedilo con --sin-cifrar.) No hice nada")
+            return 1
+        clave_cifrada = not opciones.get("sin_cifrar") and hay_biblioteca
     if que == "invitar" and existente is not None:
         avisar(f"ya hay una clave cargada con {socio} (control "
                f"{control_de_socio(existente['clave'])}) y no la piso. Para cambiarla por "
@@ -16025,8 +17602,24 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
                 socio) or {}
             pierde = len(est.get("por_salir") or []) + len(est.get("traidos") or [])
             viajando = sobres_en_viaje(existente)
+            anotados = len(est.get("en_espera") or [])
+            if era_cifrado and not clave_cifrada:
+                mostrar(f"OJO: con esta clave los mensajes con {socio} dejan de ir "
+                        "cifrados: quien vea la carpeta compartida los va a poder leer."
+                        + (f" Además, {cuantos_mensajes(anotados)} que "
+                           f"{'estaba anotado' if anotados == 1 else 'estaban anotados'} "
+                           f"sin salir {'va' if anotados == 1 else 'van'} a salir SIN "
+                           "cifrar con la clave nueva." if anotados else ""))
+            elif clave_cifrada and not era_cifrado:
+                mostrar(f"La clave nueva va a ser CIFRADA. Tu socio {socio} necesita Mate "
+                        "0.9 o más nuevo y la biblioteca de cifrado, y tiene que ACEPTAR la "
+                        "clave antes de correr su programa: una versión anterior de Mate no "
+                        "la puede cargar, y borra de la carpeta lo cifrado sin avisarte.")
             if not dijo_si(
-                    f"Vas a cambiar la clave con {socio} por una nueva. Con la clave vieja "
+                    f"Vas a cambiar la clave con {socio} por una nueva"
+                    + (" SIN CIFRAR" if era_cifrado and not clave_cifrada else
+                       " CIFRADA" if clave_cifrada else "")
+                    + ". Con la clave vieja "
                     "ya no va a valer nada"
                     + (f": {cuantos_mensajes(pierde)} que estaban por salir o esperando tu "
                        "si se descartan" if pierde else "")
@@ -16045,12 +17638,14 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
         destino = como_pasarla(carpeta)
         if destino is None:
             return 2
-        clave = nueva_clave_de_socio()
+        clave = nueva_clave_de_socio(clave_cifrada)
         while any(huella_de_clave(f["clave"]) == huella_de_clave(clave)
                   for f in fichas.values()):
-            clave = nueva_clave_de_socio()  # (dos socios nunca comparten la huella)
+            clave = nueva_clave_de_socio(clave_cifrada)  # (nunca comparten la huella)
         nuevas = dict(fichas)
         nuevas[socio] = {"clave": clave, "lado": "A", "carpeta": carpeta, "estrenado": False}
+        if not clave_cifrada and (era_cifrado or opciones.get("sin_cifrar")):
+            nuevas[socio]["sin_cifrar_a_pedido"] = True  # (se pidió: ver Socios.preparar)
         claves_de_antes(nuevas[socio], clave)
         if not guardar(nuevas):
             return 1
@@ -16085,13 +17680,17 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
             mostrar(f"       {orden} socio aceptar su_programa.mate Cliente")
             mostrar("  Si se equivoca en una cifra, Mate se da cuenta y no la carga.")
         comparar_control(clave)
+        if not clave_cifrada and not opciones.get("sin_cifrar"):
+            mostrar("OJO: la clave salió SIN CIFRAR porque en esta PC "
+                    f"{que_pasa_con_el_cifrado()}. {como_instalar_cifrado()}  y después:  {orden} socio cifrar "
+                    f"{para_pegar(resto[1])} {socio}")
         if que == "renovar":
             mostrar("HASTA QUE TU SOCIO CARGUE LA CLAVE NUEVA conviene que ninguno de los dos "
                     "corra su programa. Lo que mandes vos lo espera en la carpeta compartida "
                     "y le llega cuando la acepte; lo que mande él, firmado con la clave "
                     "vieja, ya no vale: Mate lo deja en la carpeta, te avisa, y a él le "
                     "avisa cuando acepte (lo tiene que mandar de nuevo).")
-        limites()
+        limites(clave)
         return 0
 
     # ── aceptar ──
@@ -16154,6 +17753,33 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
                    "falta (las últimas 4 son de control). No cargué nada: pedile a tu socio "
                    "que te la dicte de nuevo")
             return 2
+    # (0.9) El modo lo trae la clave: el que acepta no elige (ni se "olvida" de cifrar).
+    # Pero bajar de cifrado a sin cifrar no pasa por aceptar una clave: hay que pedirlo.
+    clave_cifrada = es_clave_cifrada(clave)
+    if opciones.get("cifrado") and not clave_cifrada:
+        avisar("la clave que te pasó tu socio es SIN CIFRAR, y pediste --cifrado: no "
+               "cargué nada. Pedile que genere una cifrada con 'socio cifrar' (o 'socio "
+               "renovar --cifrado')")
+        return 2
+    if era_cifrado and not clave_cifrada:
+        if not opciones.get("sin_cifrar"):
+            avisar(f"NO cargué esa clave: con {socio} hoy todo va CIFRADO y la clave que te "
+                   "pasaron es SIN CIFRAR. Si no lo acordaron, alguien pudo cambiar la "
+                   "invitación en el camino: llamá a tu socio. Si de verdad acordaron dejar "
+                   f"de cifrar:  {orden} socio aceptar {para_pegar(resto[1])} {socio} "
+                   "--sin-cifrar")
+            return 2
+        anotados = len((leer_correo_de_memoria(archivo_de(ruta, "memoria.json"))["socios"]
+                        .get(socio) or {}).get("en_espera") or [])
+        if not dijo_si(f"OJO: con esta clave los mensajes con {socio} dejan de ir "
+                       "cifrados: quien vea la carpeta compartida los va a poder leer. "
+                       + (f"Además, {cuantos_mensajes(anotados)} que "
+                          f"{'estaba anotado' if anotados == 1 else 'estaban anotados'} sin "
+                          f"salir {'va' if anotados == 1 else 'van'} a salir SIN cifrar con "
+                          "la clave nueva. " if anotados else "")
+                       + "Escribí si para cargarla igual: "):
+            avisar("no cambié nada (hacía falta contestar si)")
+            return 1
     for otro, ficha in fichas.items():
         if otro != socio and ficha["clave"] == clave:
             avisar(f"esa clave ya está cargada con {otro}: cada socio tiene la suya, y una "
@@ -16167,6 +17793,8 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
     nuevas[socio] = {"clave": clave, "lado": "B", "carpeta": carpeta,
                      "estrenado": bool(existente and existente["clave"] == clave
                                        and existente["estrenado"])}
+    if not clave_cifrada and (era_cifrado or opciones.get("sin_cifrar")):
+        nuevas[socio]["sin_cifrar_a_pedido"] = True
     claves_de_antes(nuevas[socio], clave)
     if not guardar(nuevas):
         return 1
@@ -16186,7 +17814,7 @@ def orden_socio(args, avisar, mostrar=print, entrada=None, oculto=None, es_termi
             avisar(f"aviso: no pude borrar la invitación ({invitacion}): borrala a mano, "
                    "que adentro está la clave")
     comparar_control(clave)
-    limites()
+    limites(clave)
     return 0
 
 
@@ -16258,7 +17886,11 @@ def nuevo_socio(args, avisar, mostrar=print):
         avisar(e.mensaje, "al escribir la orden: 'nuevo socio' sin los ejemplos de Mate")
         return 1
     compartida = os.path.join(base, "compartida")
-    clave = nueva_clave_de_socio()
+    # (0.9) El ensayo va cifrado si en esta PC está la biblioteca; si no, firmado como
+    # siempre, y se dice.
+    cifrado = biblioteca_de_cifrado() is not None
+    para_instalar = ordenes_para_instalar_cifrado()
+    clave = nueva_clave_de_socio(cifrado)
     try:
         os.mkdir(base)
         for negocio in ("comprador", "proveedor", "compartida"):
@@ -16290,6 +17922,21 @@ def nuevo_socio(args, avisar, mostrar=print):
         "  compartida   la carpeta que comparten (con un socio de verdad: una de OneDrive,",
         "               de Google Drive, de red o un pendrive)",
         "Los dos ya tienen cargada una clave DE ENSAYO (no se muestra; cada corrida lo avisa).",
+        *(("La clave es CIFRADA: los mensajes del ensayo viajan cifrados (en la carpeta",
+           "compartida no se pueden leer; Mate te los muestra descifrados antes de tu si).")
+          if cifrado else
+          (f"La clave es SIN CIFRAR: en esta PC {que_pasa_con_el_cifrado()},",
+           "así que los mensajes del ensayo viajan firmados pero a la vista. El ensayo anda",
+           "igual.",
+           "Para que vayan cifrados, "
+           + ("actualizala" if "--upgrade" in para_instalar[0] else "instalala")
+           + " con este renglón:",
+           f"    {para_instalar[0]}",
+           "(si ese no anda, o 'py' no es el Python con que corre Mate, con este otro:)",
+           f"    {para_instalar[1]}")),
+        "Los pasos entre los dos negocios (quién manda qué, después de qué) están en",
+        "trato.mate, que tiene que ser el MISMO archivo en los dos: 'verificar' y 'buzon'",
+        "muestran su huella, para compararla por teléfono.",
         "",
         "Los pasos que siguen (cada comando se puede copiar tal cual en PowerShell):",
         "  1. Comprobar que quedó todo bien:",
@@ -16297,7 +17944,7 @@ def nuevo_socio(args, avisar, mostrar=print):
         f"       {lanzador} probar comprador.mate",
         f"       cd {proveedor}",
         f"       {lanzador} probar proveedor.mate",
-        "  2. El comprador manda el pedido (queda firmado en la carpeta compartida):",
+        f"  2. El comprador manda el pedido (queda {'cifrado' if cifrado else 'firmado'} en la carpeta compartida):",
         f"       cd {comprador}",
         f"       {lanzador} correr comprador.mate",
         "  3. El proveedor lo recibe. Mate muestra el pedido y pregunta \"¿Lo entrego?\":",
@@ -16317,12 +17964,15 @@ def nuevo_socio(args, avisar, mostrar=print):
         "  7. Al comprador le llega el aviso: contestá si. Pedido confirmado.",
         f"       cd {comprador}",
         f"       {lanzador} correr comprador.mate",
-        "  En cualquier momento, para ver qué espera y qué salió (sin tocar nada):",
+        "  8. Mirá en qué anda cada pedido (enviado, espera tu si, el socio contestó,",
+        "     terminó o rechazado). Se puede en cualquier momento, y no toca nada:",
         f"       {lanzador} buzon comprador.mate",
         "",
         "Nada de otro negocio llega a un agente sin tu si, mensaje por mensaje: con no se",
         "rechaza (y tu socio se entera), y con Enter queda esperando para otra corrida.",
-        "Los mensajes viajan firmados pero NO cifrados: quien ve la carpeta compartida los lee.",
+        *(("Los mensajes viajan CIFRADOS: quien ve la carpeta compartida no los puede leer",
+           "(sí ve cuántos hay, de qué lado y cuándo).") if cifrado else
+          ("Los mensajes viajan firmados pero NO cifrados: quien ve la carpeta compartida los lee.",)),
         "",
         "PARA TRABAJAR CON UN SOCIO DE VERDAD esta carpeta no se le manda a nadie (adentro",
         "está la clave de ensayo). Cada negocio se queda con SU carpeta (comprador o",
@@ -16331,6 +17981,8 @@ def nuevo_socio(args, avisar, mostrar=print):
         f"       {lanzador} socio renovar comprador.mate Proveedor --carpeta='C:\\ruta\\de\\la\\compartida'",
         "y el otro, en la suya, con la invitación que le llevaron en un pendrive:",
         f"       {lanzador} socio aceptar proveedor.mate Cliente --carpeta='C:\\ruta\\de\\la\\compartida'",
+        "(La clave nueva sale CIFRADA si en esa PC está la biblioteca de cifrado, y 'socio'",
+        "lo dice junto al número de control; el otro negocio necesita Mate 0.9 y la biblioteca.)",
         "Entre una orden y la otra conviene que ninguno corra su programa.",
         "OJO: las carpetas se acuerdan del ensayo (el pedido A-17 ya figura hecho y el stock",
         "ya está descontado), así que la primera corrida de verdad no mandaría nada. Antes,",
@@ -16370,11 +18022,13 @@ def renglones_de_socios(ruta, buzon):
     """Para la orden 'buzon': lo que hay con cada socio del programa (0.8). Solo mira: no
     trae, no entrega ni cambia nada. Nunca muestra la clave: solo su número de control."""
     try:
-        declarados = socios_declarados(analizar(leer_fuente(ruta), ruta))
+        programa = analizar(leer_fuente(ruta), ruta)
+        declarados = socios_declarados(programa)
     except (OSError, ErrorMate, RecursionError):
         return []
     if not declarados:
         return []
+    trato, papeles = trato_y_papeles(programa)
     fichas, problema = leer_socios(ruta)
     estados = leer_correo_de_memoria(archivo_de(ruta, "memoria.json"))["socios"]
     renglones = [f"  {problema}"] if problema else []
@@ -16397,8 +18051,14 @@ def renglones_de_socios(ruta, buzon):
             continue
         huella = huella_de_clave(ficha["clave"])
         al_dia = est.get("huella") == huella
+        cifrado = bool(ficha.get("cifrado"))
         renglones.append(f"  Socio {socio} (control {control_de_socio(ficha['clave'])}"
+                         + (", CIFRADO" if cifrado else ", SIN cifrar")
                          + (", clave de ENSAYO" if ficha.get("ensayo") else "") + "):")
+        if cifrado and biblioteca_de_cifrado() is None:
+            renglones.append(
+                f"    OJO: la clave es CIFRADA y en esta PC {que_pasa_con_el_cifrado()}: "
+                f"no se manda ni se entrega nada con este socio. {como_instalar_cifrado()}")
         se_ve = es_carpeta_real(ficha["carpeta"])
         renglones.append(f"    Carpeta compartida: {ficha['carpeta']} "
                          f"({'se ve' if se_ve else 'NO se ve ahora'}).")
@@ -16424,15 +18084,40 @@ def renglones_de_socios(ruta, buzon):
         renglones.append(
             f"    Esperan tu si: {cuantos_mensajes(len(esperan)) if esperan else 'ninguno'}"
             + (f". Se contestan al correr {buzon.archivo}:" if esperan else "."))
+        perdidos = len(traidos) - len(esperan)
+        if perdidos > 0:
+            renglones.append(
+                f"      OJO: de {cuantos_mensajes(perdidos)} más que "
+                f"{'esperaba' if perdidos == 1 else 'esperaban'} tu si ya no está el archivo "
+                f"en {os.path.basename(buzon.carpeta)} (se borró): no se van a poder "
+                f"entregar. Al correr {buzon.archivo} Mate lo avisa y los saca de la cuenta.")
         for numero, nombre in esperan[:10]:
+            # (0.9) Antes de mostrar un tipo, lo mismo que al entregar: el sobre tiene que
+            # ser de ese socio (firmado o cifrado según la clave) y el mismo que llegó. Si
+            # va cifrado se abre acá, en memoria: en el disco sigue cifrado.
             tipo = "(no se puede leer)"
             try:
                 with abrir_sin_seguir(os.path.join(carpeta_de_pendientes, nombre)) as f:
-                    datos = json_de_sobre(f.read(MAX_SOBRE + 1))[0]
-                tipo = texto_ajeno(datos["mensaje"]["tipo"], 60)
-                if datos.get("clase") == "falla":
-                    tipo = f"aviso de que no atendió {tipo}"
-            except (OSError, ValueError, RecursionError, KeyError, TypeError):
+                    datos, repetidas = json_de_sobre(f.read(MAX_SOBRE + 1))
+                motivo, sobre = sobre_de_socio(ficha, datos, repetidas)
+                if motivo is None and (
+                        sobre["socio"]["numero"] != numero
+                        or est["vistos"].get(str(numero)) not in (None, marca_de_sobre(sobre))):
+                    motivo = "no es el que llegó"
+                if motivo is None:
+                    revisar_sobre(sobre, hasta=VERSION_DE_SOBRE_CIFRADO)
+                    if no_entra_de_socio(sobre["mensaje"]) is not None:
+                        raise NoSeEntrega("no entra")
+                    tipo = texto_ajeno(sobre["mensaje"]["tipo"], 60)
+                    if sobre.get("clase") == "falla":
+                        tipo = f"aviso de que no atendió {tipo}"
+                    elif tipo not in declarados[socio]:
+                        tipo += " (no está en el 'acepta': se rechaza al correr)"
+                else:
+                    tipo = "(ya no es lo que mandó tu socio: se descarta al correr)"
+            except SinBiblioteca:
+                tipo = "cifrado: no lo puedo mostrar hasta instalar la biblioteca de cifrado"
+            except (OSError, ValueError, RecursionError, KeyError, TypeError, NoSeEntrega):
                 pass
             renglones.append(f"      - el número {numero}: {tipo}")
         if len(esperan) > 10:
@@ -16459,6 +18144,80 @@ def renglones_de_socios(ruta, buzon):
             renglones.append(
                 f"    Faltan números de {socio}: {', '.join(huecos)} (un mensaje que "
                 "todavía no llegó, o que se perdió o alguien borró en el camino).")
+        # (0.9) El trato con ese socio y en qué anda cada conversación.
+        if trato is None or socio not in papeles:
+            renglones.append("    Sin pasos declarados: Mate no sigue en qué anda cada "
+                             "conversación con este socio.")
+            continue
+        renglones.append(f"    Trato: hacés de {trato.otro(papeles[socio])}; huella "
+                         f"{trato.huella_corta} (tu socio tiene que ver la misma).")
+        if est.get("su_trato"):
+            renglones.append(
+                "      Lo último que mandó tu socio trae "
+                + ("la misma." if est["su_trato"] == trato.huella else
+                   f"una DISTINTA ({huella_corta_de_trato(est['su_trato'])}): comparen "
+                   "trato.mate, tiene que ser el mismo archivo en los dos negocios."))
+        renglones += renglones_de_charlas(
+            socio, est, trato, buzon.archivo, se_ve,
+            {s["socio"]["numero"] for s in (est.get("por_salir") or [])} if al_dia else set(),
+            {numero for numero, _ in esperan},
+            f"{orden} socio cerrar {para_pegar(buzon.archivo)} {socio}")
+    return renglones
+
+
+def renglones_de_charlas(socio, est, trato, archivo, se_ve, por_salir, esperan=(),
+                         para_cerrar=None):
+    """En qué paso está cada conversación del trato con ese socio: todas las abiertas
+    (hasta 50) y las últimas 5 cerradas. Un mensaje perdido se nota: queda "enviado el..."
+    sin avanzar. La fecha es la del reloj de esta máquina y solo se muestra. esperan: los
+    números de ese socio que esperan el si; para_cerrar: la orden 'socio cerrar' armada."""
+    charlas = est.get("charlas") or {}
+    if not charlas:
+        return ["    Conversaciones: ninguna todavía."]
+
+    def dicho(charla):
+        ultimo, estado = texto_ajeno(charla["ultimo"], 60), charla["estado"]
+        cuando = texto_ajeno(charla.get("cuando", "?"), 10)
+        if charla.get("cierre") == "rechazado":
+            return (f"rechazado: {texto_ajeno(charla.get('motivo', 'no se atendió'), 120)}"
+                    + (f" (el aviso de {socio} espera tu si: tu programa todavía no se "
+                       "enteró)" if charla.get("aviso") in esperan
+                       and charla.get("aviso") is not None else ""))
+        if charla.get("cierre") == "cortada":
+            return f"se cortó: cambió la clave (estaba en '{estado}')"
+        if charla.get("cierre") == "cerrada":
+            return f"cerrada a mano el {cuando} con 'socio cerrar' (estaba en '{estado}')"
+        # (el último mensaje del trato lo mandé yo y todavía no salió: no terminó nada)
+        sin_salir = charla["de"] == "yo" and charla.get("numero") in por_salir
+        if sin_salir:
+            return (f"por salir: {ultimo} (" + ("sale la próxima corrida" if se_ve else
+                                                "la carpeta compartida no se ve") + ")")
+        if charla.get("cierre") == "terminó":
+            return f"terminó ({estado})"
+        if charla.get("espera") is not None:
+            return f"espera tu si: {ultimo} de {socio} (se contesta al correr {archivo})"
+        if charla["de"] == "yo":
+            return f"enviado el {cuando}: {ultimo}; ahora le toca a {socio}"
+        toca = " o ".join(trato.que_toca(estado))
+        return (f"el socio contestó: {ultimo}, ya con tu si; te toca a vos "
+                f"({toca or '?'})")
+
+    abiertas = [(k, c) for k, c in charlas.items() if not c.get("cierre")]
+    cerradas = [(k, c) for k, c in charlas.items() if c.get("cierre")]
+    renglones = [f"    Conversaciones (por {trato.campo}):"]
+    for id, charla in abiertas[:50] + cerradas[-5:]:
+        renglones.append(f"      - {texto_ajeno(id, MAX_ID_DE_CHARLA)}: {dicho(charla)}")
+    if len(abiertas) > 50:
+        renglones.insert(51, f"      ... y {len(abiertas) - 50} abiertas más")
+    if len(cerradas) > 5:
+        renglones.append(f"      (y {len(cerradas) - 5} cerradas más viejas)")
+    if abiertas and para_cerrar:
+        renglones.append(
+            f"      (Una abierta que ya no va a seguir se cierra con:  {para_cerrar} "
+            f"{trato.campo.upper()}" + (
+                f"   Hay {len(abiertas)} abiertas, y el tope es {MAX_CHARLAS_ABIERTAS} "
+                "empezadas por cada lado: conviene cerrar las viejas"
+                if len(abiertas) > 50 else "") + ")")
     return renglones
 
 
@@ -17750,6 +19509,12 @@ def _main(argv, donde):
             avisar(f"aviso: {aviso}")
         if orden == "verificar":
             print(f"{ruta}: sin errores")
+            # (0.9) El trato con cada socio y su huella, para compararla por teléfono.
+            trato, papeles = trato_y_papeles(programa)
+            for socio, papel in papeles.items():
+                print(f"Trato con {socio}: vos hacés de {trato.otro(papel)}, "
+                      f"{len(trato.pasos)} pasos, huella {trato.huella_corta} (tu socio "
+                      "tiene que ver la misma)")
             return 0
         interprete = donde["interprete"] = Interprete(
             salida=salida, traza="--traza" in opciones or bool(conversacion))
@@ -17968,13 +19733,16 @@ def _main(argv, donde):
                 # Los socios (0.8): las claves, y la cuenta de cada uno en la memoria. Lo
                 # que quedó "por salir" de una corrida anterior sale ahora.
                 socios = buzon.socios = Socios(ruta, declarados, buzon,
-                                               lambda texto: avisar(f"aviso: {texto}"))
+                                               lambda texto: avisar(f"aviso: {texto}"),
+                                               None, *trato_y_papeles(programa))
                 socios.cargar_claves()
                 socios.leer_estado = lambda: leer_correo_de_memoria(archivo_memoria)["socios"]
 
                 def preparar_socios():
                     correo = leer_correo_de_memoria(archivo_memoria)
                     cambio, por_estrenar = socios.preparar(correo)
+                    if "--olvidar" in opciones and socios.olvidar_charlas():
+                        cambio = True
                     salio = socios.repartir(correo)
                     if cambio or salio:
                         try:

@@ -3593,11 +3593,11 @@ def test_la_orden_consola(capsys, monkeypatch):
 # 0.8: agentes de negocios distintos que se hablan por una carpeta compartida, los socios)
 
 def test_version_0_8_y_el_readme_lo_dice(capsys):
-    assert mate.VERSION == "0.8.1"
+    assert mate.VERSION == "0.9"
     leeme = (RAIZ / "README.md").read_text(encoding="utf-8")
-    assert "Versión 0.8.1." in leeme and "## Límites de la versión 0.8" in leeme
-    assert "versión 0.2" not in leeme.replace("desde la versión 0.2 hasta la 0.8", "")
-    assert "desde la versión 0.2 hasta la 0.8" in leeme and "versión 0.3" not in leeme
+    assert "Versión 0.9." in leeme and "## Límites de la versión 0.9" in leeme
+    assert "versión 0.2" not in leeme.replace("desde la versión 0.2 hasta la 0.9", "")
+    assert "desde la versión 0.2 hasta la 0.9" in leeme and "versión 0.3" not in leeme
     assert "Versión 0.7." not in leeme and "Límites de la versión 0.7" not in leeme
     assert "hasta la 0.7 (" not in leeme and "límites-de-la-versión-07" not in leeme
     # el número viejo no quedó en ningún título ni enlace que hable de "esta versión"
@@ -3607,7 +3607,7 @@ def test_version_0_8_y_el_readme_lo_dice(capsys):
     assert "hasta la 0.6 (" not in leeme and "límites-de-la-versión-06" not in leeme
     assert "se está sumando" not in leeme
     assert "[Qué cambió en la 0.8](#qué-cambió-en-la-08)" in leeme
-    assert "[Límites de la versión 0.8](#límites-de-la-versión-08)" in leeme
+    assert "[Límites de la versión 0.9](#límites-de-la-versión-09)" in leeme
     titulos = re.findall(r"(?m)^## (.+)$", leeme)
     assert titulos.index("Qué cambió en la 0.8") + 1 == titulos.index("Qué cambió en la 0.7")
     assert titulos.index("Qué cambió en la 0.7") + 1 == titulos.index("Qué cambió en la 0.6")
@@ -3643,7 +3643,7 @@ def test_version_0_8_y_el_readme_lo_dice(capsys):
     for ancla in anclas:
         assert el_titulo_existe(ancla), ancla
     # los límites cuentan lo del equipo, lo del buzón y lo de los socios, y sus enlaces existen
-    limites = leeme.split("## Límites de la versión 0.8")[1].split("\n## ")[0]
+    limites = leeme.split("## Límites de la versión 0.9")[1].split("\n## ")[0]
     for frase in ["misma carpeta", "sin red", "anota solo con un `si`", "Enter\n  solo",
                   "es una copia\n  fija", "`--ia-simulada`", "**carpeta compartida**",
                   "**no cifrados**", "**No se probó en una Windows de verdad**",
@@ -3684,10 +3684,10 @@ def test_version_0_8_y_el_readme_lo_dice(capsys):
     for ancla in anclas:
         assert el_titulo_existe(ancla), ancla
     assert mate.main(["--version"]) == 0
-    assert capsys.readouterr().out.startswith("Mate 0.8.1 ")
+    assert capsys.readouterr().out.startswith("Mate 0.9 ")
     # la página de presentación dice el mismo número
     pagina = (RAIZ.parent / "docs" / "index.html").read_text(encoding="utf-8")
-    assert '<span class="marca">Mate 0.8.1</span>' in pagina and "Mate 0.6" not in pagina
+    assert '<span class="marca">Mate 0.9</span>' in pagina and "Mate 0.6" not in pagina
     assert "Mate 0.7" not in pagina
     assert "Mate 0.5" not in pagina
 
@@ -6860,7 +6860,7 @@ def test_informe_resume_el_registro(tmp_path, con_registro):
     renglones = out.splitlines()
     assert renglones[0] == "Informe de errores de uso de Mate"
     assert re.fullmatch(r"Hay 6 error\(es\) de uso anotado\(s\), del \d\d/\d\d/\d{4} \d\d:\d\d "
-                        r"al \d\d/\d\d/\d{4} \d\d:\d\d \(Mate 0\.8\.1\)\.", renglones[1])
+                        r"al \d\d/\d\d/\d{4} \d\d:\d\d \(Mate 0\.9\)\.", renglones[1])
     assert renglones[3:6] == [
         "Los más frecuentes:",
         "    4 veces  antes de correr: no existe '<nombre>'",
@@ -9603,7 +9603,7 @@ def test_el_readme_arranca_por_que_es_como_se_instala_y_por_donde_empezar(tmp_pa
         "Qué cambió y puede frenar un programa viejo")
     primer_pantallazo = leeme[:leeme.index("## Por dónde empezar")]
     for frase in ["Mate es un lenguaje de programación chico, con palabras en castellano",
-                  "Versión 0.8", "Add python.exe to PATH", "instalar.bat", "mate --version",
+                  "Versión 0.9", "Add python.exe to PATH", "instalar.bat", "mate --version",
                   "No toca el PATH ni el registro", ".\\mate\\instalar.bat quitar",
                   "Todavía no se probó en una Windows de verdad", "python mate\\mate.py curso"]:
         assert frase in primer_pantallazo, frase
@@ -9641,7 +9641,7 @@ def test_el_readme_arranca_por_que_es_como_se_instala_y_por_donde_empezar(tmp_pa
     ayuda = mate.texto_de_ayuda()
     assert "  curso  " in ayuda and "  curso 1  " in ayuda
     assert max(len(r) for r in ayuda.splitlines()) <= 100
-    assert "mate.py curso" in mate.__doc__ and mate.VERSION == "0.8.1"
+    assert "mate.py curso" in mate.__doc__ and mate.VERSION == "0.9"
 
 
 # ───────────────────── Correcciones de la revisión de la 0.5 (mejora 120) ─────────────────────
@@ -17601,7 +17601,7 @@ def test_en_la_charla_por_teclado_el_cliente_es_uno_solo_y_siempre_el_mismo(tmp_
 def test_el_manual_dice_lo_que_cambio_con_la_revision_externa():
     leeme = " ".join((RAIZ / "README.md").read_text(encoding="utf-8").split())
     equipo = leeme.split("### Un equipo propio: `nuevo equipo`")[1].split(" ### ")[0]
-    limites = leeme.split("## Límites de la versión 0.8")[1].split(" ## ")[0]
+    limites = leeme.split("## Límites de la versión 0.9")[1].split(" ## ")[0]
     memoria = leeme.split("### Memoria: `estado recordado`")[1].split(" ### ")[0]
     buzon = leeme.split("### Dos programas que se hablan: el buzón")[1].split(" ### ")[0]
     # (C1) una ventana por vez para un programa con estado recordado
@@ -18533,7 +18533,7 @@ prueba "vuelta 2: ana y ana con espacios son el mismo cliente" {
 
 def test_el_manual_dice_lo_de_la_vuelta_2_de_la_revision_externa():
     leeme = " ".join((RAIZ / "README.md").read_text(encoding="utf-8").split())
-    limites = leeme.split("## Límites de la versión 0.8")[1].split(" ## ")[0]
+    limites = leeme.split("## Límites de la versión 0.9")[1].split(" ## ")[0]
     memoria = leeme.split("### Memoria: `estado recordado`")[1].split(" ### ")[0]
     buzon = leeme.split("### Dos programas que se hablan: el buzón")[1].split(" ### ")[0]
     # el candado que no se puede tomar frena; y donde no hay candados, también (tercera
@@ -19463,7 +19463,7 @@ def test_todo_lo_que_hay_no_lee_un_candado_que_otro_proceso_tiene_tomado(tmp_pat
 
 def test_el_manual_dice_lo_de_la_cuarta_pasada_de_la_revision_externa():
     leeme = " ".join((RAIZ / "README.md").read_text(encoding="utf-8").split())
-    limites = leeme.split("## Límites de la versión 0.8")[1].split(" ## ")[0]
+    limites = leeme.split("## Límites de la versión 0.9")[1].split(" ## ")[0]
     memoria = leeme.split("### Memoria: `estado recordado`")[1].split(" ### ")[0]
     buzon = leeme.split("### Dos programas que se hablan: el buzón")[1].split(" ### ")[0]
     # la regla, dicha una vez, y lo que cambia para el que usa Mate
@@ -19696,9 +19696,9 @@ def cargar_datos(tmp_path, programa, **datos):
 
 
 def test_version_0_7_1_y_el_readme_cuenta_los_datos_del_negocio():
-    assert mate.VERSION == "0.8.1"  # (la 0.7.1 ya pasó: lo suyo sigue contado en su sección)
+    assert mate.VERSION == "0.9"  # (la 0.7.1 ya pasó: lo suyo sigue contado en su sección)
     leeme = (RAIZ / "README.md").read_text(encoding="utf-8")
-    assert "Versión 0.8.1." in leeme
+    assert "Versión 0.9." in leeme
     novedades = leeme.split("## Qué cambió en la 0.7")[1].split("\n## ")[0]
     de_la_071 = novedades.split("### La 0.7.1: los datos del negocio no se inventan")[1]
     for frase in ["`datos_del_negocio`", "**el programa, sin consultar a la IA**",
@@ -19716,7 +19716,7 @@ def test_version_0_7_1_y_el_readme_cuenta_los_datos_del_negocio():
     # el horario ya no se da de ejemplo de lo que va en una lección
     assert "si preguntan el horario, es de 8 a 17" not in leeme
     assert "| Los **datos del negocio**:" in leeme
-    limites = leeme.split("## Límites de la versión 0.8")[1].split("\n## ")[0]
+    limites = leeme.split("## Límites de la versión 0.9")[1].split("\n## ")[0]
     assert "se reconocen **por palabras**" in limites
     assert "No se probó todavía con el modelo de verdad" in limites
     mejoras = (RAIZ / "MEJORAS.md").read_text(encoding="utf-8")
